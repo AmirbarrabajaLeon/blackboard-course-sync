@@ -1,0 +1,14 @@
+# Dependencies
+node_modules/
+
+# Secrets, temporary session captures & raw dumps (RNF-02)
+.env
+.env.*
+*.curl
+*.headers.txt
+*.raw.json
+
+# Test outputs & partial downloads
+attempt_*/
+*.part
+.DS_Store
