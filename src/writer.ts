@@ -94,13 +94,33 @@ export function extensionFromContentType(contentType: string | null | undefined)
   return MIME_EXTENSIONS[mime] ?? "";
 }
 
+function extractFilenameFromUrl(urlStr: string | undefined): string | undefined {
+  if (!urlStr) return undefined;
+  try {
+    const lastSeg = new URL(urlStr).pathname.split("/").pop() ?? "";
+    let decodedSeg = lastSeg;
+    try {
+      decodedSeg = decodeURIComponent(lastSeg);
+    } catch {
+      // Keep raw URL segment if percent-encoding is malformed
+    }
+    if (VALID_EXTENSION_PATTERN.test(decodedSeg)) {
+      return decodedSeg;
+    }
+  } catch {
+    // Ignore malformed URL
+  }
+  return undefined;
+}
+
 /**
  * Resolve final sanitized download filename using priority:
- * 1) Content-Disposition, 2) data-bbfile hint, 3) URL pathname w/ ext, 4) fallbackTitle + Content-Type ext.
+ * 1) Content-Disposition, 2) data-bbfile hint, 3) finalUrl/sourceUrl pathname w/ ext, 4) fallbackTitle + Content-Type ext.
  */
 export function resolveDownloadFilename(opts: {
   contentDisposition?: string | null;
   bbFileHint?: string;
+  finalUrl?: string;
   sourceUrl: string;
   fallbackTitle: string;
   contentType?: string | null;
@@ -113,20 +133,8 @@ export function resolveDownloadFilename(opts: {
   } else if (opts.bbFileHint?.trim()) {
     rawCandidate = opts.bbFileHint.trim();
   } else {
-    try {
-      const lastSeg = new URL(opts.sourceUrl).pathname.split("/").pop() ?? "";
-      let decodedSeg = lastSeg;
-      try {
-        decodedSeg = decodeURIComponent(lastSeg);
-      } catch {
-        // Keep raw URL segment if percent-encoding is malformed
-      }
-      if (VALID_EXTENSION_PATTERN.test(decodedSeg)) {
-        rawCandidate = decodedSeg;
-      }
-    } catch {
-      // Ignore malformed sourceUrl fallback
-    }
+    rawCandidate =
+      extractFilenameFromUrl(opts.finalUrl) ?? extractFilenameFromUrl(opts.sourceUrl);
   }
 
   if (!rawCandidate) {

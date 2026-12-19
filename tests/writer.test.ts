@@ -56,6 +56,18 @@ describe("writer.ts — sanitization, path safety, collisions, and atomic writes
 
     assert.equal(
       resolveDownloadFilename({
+        finalUrl:
+          "https://alt-5f0d0e6d23ee0.blackboard.com/bbcswebdav/pid-1/courses/1ASI0728/lectures/upc-pre-si728-software-architecture-review-part-1_v1.pdf",
+        sourceUrl: "https://aulavirtual.upc.edu.pe/bbcswebdav/pid-1/xid-1272697961_1",
+        fallbackTitle: "S01|Recursos de aprendizaje",
+        contentType: "application/pdf",
+      }),
+      "upc-pre-si728-software-architecture-review-part-1_v1.pdf",
+    );
+
+    assert.equal(
+      resolveDownloadFilename({
+        finalUrl: "https://prod02.files.blackboard.com/5f0d0e6d23ee0/69944196?X-Amz-Signature=abc",
         sourceUrl: "https://aulavirtual.upc.edu.pe/bbcswebdav/courses/SI728/rubrics-v1.pdf",
         fallbackTitle: "Rubric",
       }),

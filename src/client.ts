@@ -234,6 +234,7 @@ export class BlackboardClient {
       const finalFilename = resolveDownloadFilename({
         contentDisposition: res.headers.get("content-disposition"),
         bbFileHint: opts.bbFileHint,
+        finalUrl: res.url,
         sourceUrl: downloadUrl,
         fallbackTitle: opts.fallbackTitle,
         contentType: res.headers.get("content-type"),

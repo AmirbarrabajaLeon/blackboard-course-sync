@@ -154,6 +154,12 @@ describe("client.ts — T0, paginated T1, and streaming T2 via local HTTP mocks"
         return;
       }
 
+      if (req.url?.startsWith("/bbcswebdav/courses/1ASI0728/lectures/upc-pre-si728-architecture_v1.pdf")) {
+        res.writeHead(200, { "content-type": "application/pdf" });
+        res.end(Buffer.from("%PDF-1.4 REDIRECTED_BY_PATH"));
+        return;
+      }
+
       res.writeHead(404).end();
     });
     servers.push(s3Server);
@@ -169,6 +175,14 @@ describe("client.ts — T0, paginated T1, and streaming T2 via local HTTP mocks"
       if (reqPath === "/bbcswebdav/ok") {
         res.writeHead(302, {
           location: `${s3BaseUrl}/signed/ok?X-Amz-Signature=secret123`,
+        });
+        res.end();
+        return;
+      }
+
+      if (reqPath === "/bbcswebdav/pid-1/xid-redirect-name") {
+        res.writeHead(302, {
+          location: `${s3BaseUrl}/bbcswebdav/courses/1ASI0728/lectures/upc-pre-si728-architecture_v1.pdf`,
         });
         res.end();
         return;
@@ -250,6 +264,20 @@ describe("client.ts — T0, paginated T1, and streaming T2 via local HTTP mocks"
     assert.equal(s3HeadersLog[0]?.cookie, undefined);
     assert.equal(s3HeadersLog[0]?.xsrf, undefined);
 
+    // 1b. Redirect to URL carrying real filename in pathname without Content-Disposition
+    const redirectNameRes = await client.downloadToTempAndCommit(
+      "/bbcswebdav/pid-1/xid-redirect-name",
+      writer,
+      "01_Info",
+      { fallbackTitle: "S01|Recursos de aprendizaje" },
+    );
+    assert.deepEqual(redirectNameRes, {
+      category: "descargados",
+      localPath: "01_Info/upc-pre-si728-architecture_v1.pdf",
+      bytes: 27,
+      filename: "upc-pre-si728-architecture_v1.pdf",
+    });
+
     // 2. 403 -> omitidos, 404 -> fallidos, 0-byte -> fallidos
     assert.deepEqual(
       await client.downloadToTempAndCommit("/bbcswebdav/forbidden", writer, "01_Info", {
@@ -296,7 +324,7 @@ describe("client.ts — T0, paginated T1, and streaming T2 via local HTTP mocks"
     );
 
     // Verify zero .part files remain on disk
-    const dirFiles = await readdir(path.join(attempt, "01_Info"));
-    assert.deepEqual(dirFiles, ["Plantilla WBS.doc"]);
+    const dirFiles = (await readdir(path.join(attempt, "01_Info"))).sort();
+    assert.deepEqual(dirFiles, ["Plantilla WBS.doc", "upc-pre-si728-architecture_v1.pdf"]);
   });
 });
