@@ -132,10 +132,14 @@ describe("parser.ts — Real UPC fixtures & HTML/URL rules", () => {
     assert.deepEqual(classifyContentHandler("resource/x-bb-folder"), { kind: "container" });
   });
 
-  it("parses Content-Disposition preferring RFC 5987 filename* and stripping path traversal", () => {
+  it("parses Content-Disposition preferring RFC 5987 filename* (with or without language tag) and stripping path traversal", () => {
     assert.equal(
       parseContentDisposition(`attachment; filename="fallback.doc"; filename*=UTF-8''Plantilla%20WBS.doc`),
       "Plantilla WBS.doc",
+    );
+    assert.equal(
+      parseContentDisposition(`attachment; filename="fallback.pdf"; filename*=UTF-8'es-PE'Gu%C3%ADa%20N%C2%B01.pdf`),
+      "Guía N°1.pdf",
     );
     assert.equal(
       parseContentDisposition(`attachment; filename="../../etc/evil.sh"`),

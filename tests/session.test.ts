@@ -56,18 +56,20 @@ describe("session.ts — tokenizeShellCommand & parseCurlSession", () => {
     assert.throws(() => parseCurlSession(`curl -H 'Cookie: a=b'`), /URL/);
   });
 
-  it("redacts explicit secrets, header lines, and AWS S3 signed query parameters", () => {
+  it("redacts explicit secrets, individual cookie token values, header lines, and AWS S3 signed query parameters", () => {
     const raw =
       "Cookie: secret-cookie-val\n" +
+      "Individual token leaked alone: tok_abcdef123456\n" +
       "X-Blackboard-XSRF: xsrf-999\n" +
       "GET https://prod02.files.blackboard.com/doc.pdf?X-Amz-Signature=deadbeef123&X-Amz-Credential=AKIATEST%2F2026&ok=1";
 
     const clean = redactSecrets(raw, {
-      cookie: "secret-cookie-val",
+      cookie: "lang=es_ES; sid=tok_abcdef123456; full=secret-cookie-val",
       xsrfToken: "xsrf-999",
     });
 
     assert.equal(clean.includes("secret-cookie-val"), false);
+    assert.equal(clean.includes("tok_abcdef123456"), false);
     assert.equal(clean.includes("xsrf-999"), false);
     assert.equal(clean.includes("deadbeef123"), false);
     assert.equal(clean.includes("AKIATEST"), false);

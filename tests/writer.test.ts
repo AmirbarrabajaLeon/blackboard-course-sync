@@ -74,6 +74,15 @@ describe("writer.ts — sanitization, path safety, collisions, and atomic writes
     assert.equal(
       resolveDownloadFilename({
         sourceUrl: "https://aulavirtual.upc.edu.pe/bbcswebdav/xid-999_1",
+        fallbackTitle: "Semana 01. Introducción",
+        contentType: "application/pdf; charset=utf-8",
+      }),
+      "Semana 01. Introducción.pdf",
+    );
+
+    assert.equal(
+      resolveDownloadFilename({
+        sourceUrl: "https://aulavirtual.upc.edu.pe/bbcswebdav/xid-999_1",
         fallbackTitle: "ultraDocumentBody",
         contentType: "application/pdf",
       }),
@@ -92,6 +101,14 @@ describe("writer.ts — sanitization, path safety, collisions, and atomic writes
     assert.throws(() => assertWithinRoot(attempt, path.join(attempt, "../escape")), /Path traversal blocked/);
     await assert.rejects(() => writer.ensureDir("../escape"), /Path traversal blocked/);
     await assert.rejects(() => writer.writeUrlShortcut("01_Unit/../../etc", "link", "https://example.com"), /Path traversal blocked/);
+    await assert.rejects(
+      () => writer.writeUrlShortcut("01_Unit", "evil", "https://example.com\nIconFile=\\\\attacker\\share"),
+      /Invalid or unsafe URL/,
+    );
+    await assert.rejects(
+      () => writer.writeUrlShortcut("01_Unit", "evil", "file:///etc/passwd"),
+      /Invalid or unsafe URL/,
+    );
   });
 
   it("resolves filename collisions cleanly and commits .part files atomically without leftovers", async () => {

@@ -286,4 +286,52 @@ describe("cli.ts — end-to-end offline DFS crawl using UPC fixtures", () => {
     assert.equal(report.totals.fallidos, 1);
     assert.equal(report.fallidos[0]?.reason, "auth_error_http_401");
   });
+
+  it("defends against container cycles and duplicate pagination node IDs without infinite recursion", async () => {
+    const { server, baseUrl } = await listenServer((req, res) => {
+      const u = new URL(req.url ?? "/", baseUrl);
+      res.writeHead(200, { "content-type": "application/json" });
+      if (u.pathname.endsWith("/contents/ROOT/children")) {
+        res.end(
+          JSON.stringify({
+            results: [
+              { id: "_loop_1", position: 0, title: "Unidad Cíclica", contentHandler: "resource/x-bb-folder" },
+              { id: "_loop_1", position: 0, title: "Unidad Cíclica Duplicada", contentHandler: "resource/x-bb-folder" },
+            ],
+          }),
+        );
+        return;
+      }
+      if (u.pathname.endsWith("/contents/_loop_1/children")) {
+        res.end(
+          JSON.stringify({
+            results: [
+              { id: "ROOT", position: 0, title: "Back to ROOT", contentHandler: "resource/x-bb-folder" },
+            ],
+          }),
+        );
+        return;
+      }
+      res.end(JSON.stringify({ results: [] }));
+    });
+    servers.push(server);
+
+    const outRoot = await mkdtemp(path.join(os.tmpdir(), "bb-cli-cycle-"));
+    tempRoots.push(outRoot);
+
+    const session = { baseUrl, courseId: "_554430_1", cookie: "JSESSIONID=testcookie123" };
+    const client = new BlackboardClient({ session, timeoutMs: 2000 });
+    const courseMeta = { internalId: "_554430_1", courseName: "Test Cycle Course" };
+    const attemptDir = await createAttemptDir(outRoot);
+    const writer = new AttemptWriter(attemptDir);
+    const reporter = new AuditReporter({ courseMeta, attemptDirName: path.basename(attemptDir) });
+
+    const { authFailed } = await runCrawl({ session, client, writer, reporter, courseMeta });
+    assert.equal(authFailed, false);
+
+    const { report } = await reporter.writeReports(writer);
+    assert.equal(report.totals.omitidos, 1);
+    assert.equal(report.omitidos[0]?.reason, "cycle_or_duplicate_container");
+    assert.equal(report.totals.coveragePercent, 100);
+  });
 });
