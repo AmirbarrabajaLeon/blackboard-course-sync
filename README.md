@@ -12,7 +12,7 @@ Downloads all accessible hosted course materials (`/bbcswebdav/...`) into an iso
 ## Setup
 
 ```bash
-git clone <repo-url>
+git clone https://github.com/AmirbarrabajaLeon/blackboard-course-sync.git
 cd blackboard-course-sync
 mise trust && mise install
 mise exec -- pnpm install
