@@ -170,7 +170,6 @@ export class BlackboardClient {
     targetRelDir: string,
     opts: { bbFileHint?: string; fallbackTitle: string },
   ): Promise<DownloadResult> {
-    const downloadUrl = new URL(rawUrl, this.session.baseUrl).href;
     const abortController = new AbortController();
     const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
     const signal = AbortSignal.any([abortController.signal, timeoutSignal]);
@@ -178,6 +177,7 @@ export class BlackboardClient {
     let partPath: string | null = null;
 
     try {
+      const downloadUrl = new URL(rawUrl, this.session.baseUrl).href;
       const res = await fetch(downloadUrl, {
         method: "GET",
         headers: this.downloadHeaders(),

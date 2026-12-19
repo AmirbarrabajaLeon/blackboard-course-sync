@@ -3,7 +3,13 @@ import { access, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseContentDisposition, ULTRA_DOCUMENT_BODY_TITLE } from "./parser.ts";
 
-const VALID_EXTENSION_PATTERN = /\.[a-z0-9]{1,8}$/i;
+const VALID_EXTENSION_PATTERN = /\.[a-z0-9]{1,10}$/i;
+const VALID_EXTNAME_ONLY_PATTERN = /^\.[a-z0-9]{1,10}$/i;
+
+function extractValidExtension(filename: string): string {
+  const ext = path.posix.extname(filename);
+  return VALID_EXTNAME_ONLY_PATTERN.test(ext) ? ext : "";
+}
 
 const MIME_EXTENSIONS: Record<string, string> = {
   "application/pdf": ".pdf",
@@ -55,8 +61,8 @@ export function sanitizeSegment(name: string, fallback = "untitled", maxLen = 12
   }
 
   if (clean.length > maxLen) {
-    const ext = path.posix.extname(clean);
-    if (ext && ext.length <= 12 && ext.length < maxLen) {
+    const ext = extractValidExtension(clean);
+    if (ext && ext.length < maxLen) {
       const stem = clean.slice(0, maxLen - ext.length).trimEnd();
       clean = `${stem || fallback}${ext}`;
     } else {
@@ -130,8 +136,8 @@ export function resolveDownloadFilename(opts: {
   }
 
   const sanitized = sanitizeSegment(rawCandidate, "file");
-  const ext = path.posix.extname(sanitized);
-  if (!ext || ext === ".") {
+  const ext = extractValidExtension(sanitized);
+  if (!ext) {
     const inferredExt = extensionFromContentType(opts.contentType) || ".bin";
     return sanitizeSegment(`${sanitized}${inferredExt}`, "file.bin");
   }
@@ -210,7 +216,7 @@ export class AttemptWriter {
   }
 
   private async resolveUniqueFilePath(dirAbs: string, filename: string): Promise<string> {
-    const ext = path.posix.extname(filename);
+    const ext = extractValidExtension(filename);
     const stem = ext ? filename.slice(0, -ext.length) : filename;
 
     let candidate = assertWithinRoot(this.attemptDir, path.join(dirAbs, filename));
@@ -248,6 +254,9 @@ export class AttemptWriter {
   }
 
   async writeUrlShortcut(relDir: string, baseName: string, targetUrl: string): Promise<string> {
+    if (/[\r\n\0]/.test(targetUrl) || !/^https?:\/\//i.test(targetUrl)) {
+      throw new Error("Invalid or unsafe URL for .url shortcut");
+    }
     const dirAbs = await this.ensureDir(relDir);
     const stripped = baseName.replace(/\.url$/i, "");
     const safeBase = sanitizeSegment(stripped, "link", 110);

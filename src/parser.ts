@@ -229,7 +229,9 @@ export function parseContentDisposition(headerValue: string | null | undefined):
 
   let rawName: string | undefined;
 
-  const extMatch = headerValue.match(/filename\*\s*=\s*(?:UTF-8|utf-8)?''([^;\r\n]+)/i);
+  const extMatch = headerValue.match(
+    /filename\*\s*=\s*(?:[A-Za-z0-9_-]+)?'[^'\r\n]*'([^;\r\n]+)/i,
+  );
   if (extMatch?.[1]) {
     const stripped = extMatch[1].trim().replace(/^"(.*)"$/, "$1");
     try {

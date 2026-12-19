@@ -250,6 +250,14 @@ export function redactSecrets(
 
   if (secrets?.cookie) {
     out = out.replaceAll(secrets.cookie, "[REDACTED]");
+    for (const part of secrets.cookie.split(";")) {
+      const eqIdx = part.indexOf("=");
+      if (eqIdx === -1) continue;
+      const val = part.slice(eqIdx + 1).trim();
+      if (val.length >= 8) {
+        out = out.replaceAll(val, "[REDACTED]");
+      }
+    }
   }
   if (secrets?.xsrfToken) {
     out = out.replaceAll(secrets.xsrfToken, "[REDACTED]");

@@ -11,8 +11,8 @@ import {
   resolveDisplayTitle,
 } from "./parser.ts";
 import { AuditReporter } from "./reporter.ts";
-import { loadCurlInput, parseCurlSession } from "./session.ts";
-import type { AuditEntry, CliOptions, CourseMeta, SessionConfig } from "./types.ts";
+import { loadCurlInput, parseCurlSession, redactSecrets } from "./session.ts";
+import type { AuditEntry, BbContentNode, CliOptions, CourseMeta, SessionConfig } from "./types.ts";
 import { AttemptWriter, createAttemptDir, formatIndex, sanitizeSegment } from "./writer.ts";
 
 const USAGE_TEXT = `Uso:
@@ -93,6 +93,7 @@ export async function runCrawl(deps: {
   courseMeta: CourseMeta;
 }): Promise<{ authFailed: boolean }> {
   const { session, client, writer, reporter, courseMeta } = deps;
+  const visitedContainers = new Set<string>();
 
   async function handleUrlResource(
     rawUrl: string,
@@ -155,7 +156,19 @@ export async function runCrawl(deps: {
     currentCoursePath: string,
     parentTitle: string,
   ): Promise<void> {
-    let nodes;
+    if (visitedContainers.has(nodeId)) {
+      reporter.add({
+        category: "omitidos",
+        title: parentTitle,
+        coursePath: currentCoursePath || "ROOT",
+        contentHandler: "container",
+        reason: "cycle_or_duplicate_container",
+      });
+      return;
+    }
+    visitedContainers.add(nodeId);
+
+    let nodes: BbContentNode[];
     try {
       nodes = await client.listAllChildren(nodeId);
     } catch (err) {
@@ -171,12 +184,13 @@ export async function runCrawl(deps: {
         throw err;
       }
 
+      const rawReason = err instanceof Error ? err.message : "container_fetch_error";
       reporter.add({
         category: "fallidos",
         title: parentTitle,
         coursePath: currentCoursePath || "ROOT",
         contentHandler: "container",
-        reason: err instanceof Error ? err.message : "container_fetch_error",
+        reason: rawReason.slice(0, 160),
       });
       return;
     }
@@ -192,7 +206,15 @@ export async function runCrawl(deps: {
       return;
     }
 
-    const sorted = [...nodes].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+    const uniqueNodes: BbContentNode[] = [];
+    const seenNodeIds = new Set<string>();
+    for (const n of nodes) {
+      if (n.id && seenNodeIds.has(n.id)) continue;
+      if (n.id) seenNodeIds.add(n.id);
+      uniqueNodes.push(n);
+    }
+
+    const sorted = uniqueNodes.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
     const seenUrls = new Set<string>();
 
     for (const node of sorted) {
@@ -328,7 +350,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     const rawCurl = await loadCurlInput(opts.curlPath);
     session = parseCurlSession(rawCurl, opts.courseId);
   } catch (err) {
-    console.error(`Error de sesión/entrada: ${err instanceof Error ? err.message : String(err)}`);
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(`Error de sesión/entrada: ${redactSecrets(msg)}`);
     return 1;
   }
 
@@ -385,7 +408,8 @@ if (isDirectExecution) {
       process.exitCode = code;
     },
     (err) => {
-      console.error("Error inesperado:", err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error("Error inesperado:", redactSecrets(msg));
       process.exitCode = 1;
     },
   );
