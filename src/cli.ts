@@ -91,8 +91,9 @@ export async function runCrawl(deps: {
   writer: AttemptWriter;
   reporter: AuditReporter;
   courseMeta: CourseMeta;
+  onProgress?: (line: string) => void;
 }): Promise<{ authFailed: boolean }> {
-  const { session, client, writer, reporter, courseMeta } = deps;
+  const { session, client, writer, reporter, courseMeta, onProgress } = deps;
   const visitedContainers = new Set<string>();
 
   async function handleUrlResource(
@@ -114,6 +115,7 @@ export async function runCrawl(deps: {
       });
 
       if (result.category === "descargados") {
+        onProgress?.(`[descargado] ${result.localPath}`);
         reporter.add({
           category: "descargados",
           title: result.filename,
@@ -125,6 +127,9 @@ export async function runCrawl(deps: {
           meta: opts.meta,
         });
       } else {
+        if (result.category === "fallidos") {
+          onProgress?.(`[fallido] ${coursePath} (${result.reason})`);
+        }
         reporter.add({
           category: result.category,
           title: opts.displayTitle,
@@ -139,6 +144,7 @@ export async function runCrawl(deps: {
     }
 
     const localPath = await writer.writeUrlShortcut(targetRelDir, opts.shortcutName, rawUrl);
+    onProgress?.(`[link] ${localPath}`);
     reporter.add({
       category: "links_externos",
       title: opts.displayTitle,
@@ -379,6 +385,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     writer,
     reporter,
     courseMeta,
+    onProgress: (line) =>
+      console.log(redactSecrets(line, { cookie: session.cookie, xsrfToken: session.xsrfToken })),
   });
 
   const { jsonPath, mdPath, report } = await reporter.writeReports(writer);
