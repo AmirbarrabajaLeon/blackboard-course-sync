@@ -1,0 +1,302 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { after, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { AuthError, BlackboardClient } from "../src/client.ts";
+import { AttemptWriter, createAttemptDir } from "../src/writer.ts";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+function listenServer(
+  handler: http.RequestListener,
+): Promise<{ server: http.Server; baseUrl: string }> {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer(handler);
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address() as AddressInfo;
+      resolve({ server, baseUrl: `http://127.0.0.1:${addr.port}` });
+    });
+  });
+}
+
+function closeServer(server: http.Server): Promise<void> {
+  return new Promise((resolve) => server.close(() => resolve()));
+}
+
+describe("client.ts — T0, paginated T1, and streaming T2 via local HTTP mocks", () => {
+  const tempRoots: string[] = [];
+  const servers: http.Server[] = [];
+
+  after(async () => {
+    for (const s of servers) await closeServer(s);
+    for (const d of tempRoots) await rm(d, { recursive: true, force: true });
+  });
+
+  it("executes T0 metadata fetch, T1 multi-page pagination, and 401/403 AuthError detection", async () => {
+    const courseJson = await readFile(path.join(__dirname, "fixtures/01_course.json"), "utf8");
+    const seenApiRequests: Array<{ url: string; cookie?: string; xsrf?: string }> = [];
+
+    const { server, baseUrl } = await listenServer((req, res) => {
+      const u = new URL(req.url ?? "/", baseUrl);
+      seenApiRequests.push({
+        url: u.pathname + u.search,
+        cookie: req.headers.cookie,
+        xsrf: req.headers["x-blackboard-xsrf"] as string | undefined,
+      });
+
+      if (u.pathname === "/learn/api/v1/courses/_554430_1") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(courseJson);
+        return;
+      }
+
+      if (u.pathname === "/learn/api/v1/courses/_554430_1/contents/ROOT/children") {
+        const offset = Number(u.searchParams.get("offset") ?? "0");
+        res.writeHead(200, { "content-type": "application/json" });
+        if (offset === 0) {
+          res.end(
+            JSON.stringify({
+              paging: { limit: 100, offset: 0, count: 3, nextPage: "?limit=100&offset=2" },
+              results: [
+                { id: "_1_1", title: "Item 1", position: 0, contentHandler: "resource/x-bb-lesson" },
+                { id: "_2_1", title: "Item 2", position: 1, contentHandler: "resource/x-bb-lesson" },
+              ],
+            }),
+          );
+        } else {
+          res.end(
+            JSON.stringify({
+              paging: { limit: 100, offset: 2, count: 3, nextPage: "" },
+              results: [
+                { id: "_3_1", title: "Item 3", position: 2, contentHandler: "resource/x-bb-lesson" },
+              ],
+            }),
+          );
+        }
+        return;
+      }
+
+      if (u.pathname === "/learn/api/v1/courses/_554430_1/contents/_auth_fail/children") {
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ status: 401, message: "Unauthorized" }));
+        return;
+      }
+
+      res.writeHead(404).end();
+    });
+    servers.push(server);
+
+    const client = new BlackboardClient({
+      session: {
+        baseUrl,
+        courseId: "_554430_1",
+        cookie: "JSESSIONID=mock-cookie",
+        xsrfToken: "mock-xsrf",
+      },
+      timeoutMs: 2000,
+    });
+
+    const meta = await client.fetchCourseMeta();
+    assert.equal(meta.internalId, "_554430_1");
+    assert.equal(meta.academicCode, "1ASI0728-2620-16363");
+    assert.equal(meta.courseName, "Arquitecturas De Software Emergentes - Presencial");
+
+    const nodes = await client.listAllChildren("ROOT");
+    assert.equal(nodes.length, 3);
+    assert.deepEqual(
+      nodes.map((n) => n.id),
+      ["_1_1", "_2_1", "_3_1"],
+    );
+
+    // T1 requests must carry both Cookie and x-blackboard-xsrf
+    assert.equal(seenApiRequests[1]?.cookie, "JSESSIONID=mock-cookie");
+    assert.equal(seenApiRequests[1]?.xsrf, "mock-xsrf");
+
+    await assert.rejects(() => client.listAllChildren("_auth_fail"), (err) => {
+      assert.ok(err instanceof AuthError);
+      assert.equal(err.status, 401);
+      return true;
+    });
+  });
+
+  it("streams T2 across cross-origin 302 redirect without leaking Cookie/XSRF, and enforces size/0-byte/timeout limits", async () => {
+    const base = await mkdtemp(path.join(os.tmpdir(), "bb-client-t2-"));
+    tempRoots.push(base);
+    const attempt = await createAttemptDir(base);
+    const writer = new AttemptWriter(attempt);
+
+    const s3HeadersLog: Array<{ cookie?: string; xsrf?: string }> = [];
+    const originHeadersLog: Array<{ path: string; cookie?: string; xsrf?: string }> = [];
+
+    const { server: s3Server, baseUrl: s3BaseUrl } = await listenServer((req, res) => {
+      s3HeadersLog.push({
+        cookie: req.headers.cookie,
+        xsrf: req.headers["x-blackboard-xsrf"] as string | undefined,
+      });
+
+      if (req.url?.startsWith("/signed/ok")) {
+        res.writeHead(200, {
+          "content-type": "application/msword",
+          "content-disposition": `attachment; filename="fallback.doc"; filename*=UTF-8''Plantilla%20WBS.doc`,
+        });
+        res.end(Buffer.from("DOC_BINARY_PAYLOAD"));
+        return;
+      }
+
+      if (req.url?.startsWith("/signed/zero")) {
+        res.writeHead(200, { "content-type": "application/pdf" });
+        res.end(Buffer.alloc(0));
+        return;
+      }
+
+      res.writeHead(404).end();
+    });
+    servers.push(s3Server);
+
+    const { server: originServer, baseUrl } = await listenServer((req, res) => {
+      const reqPath = req.url ?? "/";
+      originHeadersLog.push({
+        path: reqPath,
+        cookie: req.headers.cookie,
+        xsrf: req.headers["x-blackboard-xsrf"] as string | undefined,
+      });
+
+      if (reqPath === "/bbcswebdav/ok") {
+        res.writeHead(302, {
+          location: `${s3BaseUrl}/signed/ok?X-Amz-Signature=secret123`,
+        });
+        res.end();
+        return;
+      }
+
+      if (reqPath === "/bbcswebdav/forbidden") {
+        res.writeHead(403).end();
+        return;
+      }
+
+      if (reqPath === "/bbcswebdav/notfound") {
+        res.writeHead(404).end();
+        return;
+      }
+
+      if (reqPath === "/bbcswebdav/zero") {
+        res.writeHead(302, { location: `${s3BaseUrl}/signed/zero` });
+        res.end();
+        return;
+      }
+
+      if (reqPath === "/bbcswebdav/too-big-header") {
+        res.writeHead(200, { "content-length": "5000", "content-type": "application/pdf" });
+        res.end(Buffer.alloc(5000, 65));
+        return;
+      }
+
+      if (reqPath === "/bbcswebdav/too-big-stream") {
+        res.writeHead(200, { "content-type": "application/pdf" });
+        res.write(Buffer.alloc(600, 65));
+        setTimeout(() => {
+          if (!res.destroyed) {
+            res.write(Buffer.alloc(600, 66));
+            res.end();
+          }
+        }, 20);
+        return;
+      }
+
+      if (reqPath === "/bbcswebdav/slow") {
+        setTimeout(() => {
+          if (!res.destroyed) {
+            res.writeHead(200).end("late");
+          }
+        }, 500);
+        return;
+      }
+
+      res.writeHead(404).end();
+    });
+    servers.push(originServer);
+
+    const client = new BlackboardClient({
+      session: {
+        baseUrl,
+        courseId: "_554430_1",
+        cookie: "JSESSIONID=t2-secret-cookie",
+        xsrfToken: "should-never-be-sent-on-t2",
+      },
+      maxBytes: 1024,
+      timeoutMs: 150,
+    });
+
+    // 1. Successful T2 with cross-origin redirect + RFC 5987 Content-Disposition
+    const okRes = await client.downloadToTempAndCommit("/bbcswebdav/ok", writer, "01_Info", {
+      fallbackTitle: "Fallback",
+    });
+    assert.deepEqual(okRes, {
+      category: "descargados",
+      localPath: "01_Info/Plantilla WBS.doc",
+      bytes: 18,
+      filename: "Plantilla WBS.doc",
+    });
+    assert.equal(await readFile(path.join(attempt, okRes.localPath), "utf8"), "DOC_BINARY_PAYLOAD");
+
+    // Verify Origin got Cookie ONLY (no XSRF), and cross-origin S3 got NEITHER Cookie nor XSRF
+    assert.equal(originHeadersLog[0]?.cookie, "JSESSIONID=t2-secret-cookie");
+    assert.equal(originHeadersLog[0]?.xsrf, undefined);
+    assert.equal(s3HeadersLog[0]?.cookie, undefined);
+    assert.equal(s3HeadersLog[0]?.xsrf, undefined);
+
+    // 2. 403 -> omitidos, 404 -> fallidos, 0-byte -> fallidos
+    assert.deepEqual(
+      await client.downloadToTempAndCommit("/bbcswebdav/forbidden", writer, "01_Info", {
+        fallbackTitle: "Secret",
+      }),
+      { category: "omitidos", reason: "restricted_or_forbidden" },
+    );
+
+    assert.deepEqual(
+      await client.downloadToTempAndCommit("/bbcswebdav/notfound", writer, "01_Info", {
+        fallbackTitle: "Missing",
+      }),
+      { category: "fallidos", reason: "http_404" },
+    );
+
+    assert.deepEqual(
+      await client.downloadToTempAndCommit("/bbcswebdav/zero", writer, "01_Info", {
+        fallbackTitle: "Empty",
+      }),
+      { category: "fallidos", reason: "empty_file_0_bytes" },
+    );
+
+    // 3. Max size check via Content-Length header & streaming chunks without Content-Length
+    assert.deepEqual(
+      await client.downloadToTempAndCommit("/bbcswebdav/too-big-header", writer, "01_Info", {
+        fallbackTitle: "BigHeader",
+      }),
+      { category: "omitidos", reason: "exceeds_max_size_1024" },
+    );
+
+    assert.deepEqual(
+      await client.downloadToTempAndCommit("/bbcswebdav/too-big-stream", writer, "01_Info", {
+        fallbackTitle: "BigStream",
+      }),
+      { category: "omitidos", reason: "exceeds_max_size_1024" },
+    );
+
+    // 4. Request timeout
+    assert.deepEqual(
+      await client.downloadToTempAndCommit("/bbcswebdav/slow", writer, "01_Info", {
+        fallbackTitle: "Slow",
+      }),
+      { category: "fallidos", reason: "request_timeout" },
+    );
+
+    // Verify zero .part files remain on disk
+    const dirFiles = await readdir(path.join(attempt, "01_Info"));
+    assert.deepEqual(dirFiles, ["Plantilla WBS.doc"]);
+  });
+});

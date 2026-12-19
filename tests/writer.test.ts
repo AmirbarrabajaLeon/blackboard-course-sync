@@ -1,0 +1,122 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { after, describe, it } from "node:test";
+import {
+  AttemptWriter,
+  assertWithinRoot,
+  createAttemptDir,
+  formatIndex,
+  resolveDownloadFilename,
+  sanitizeSegment,
+} from "../src/writer.ts";
+
+describe("writer.ts — sanitization, path safety, collisions, and atomic writes", () => {
+  const tempRoots: string[] = [];
+
+  after(async () => {
+    for (const dir of tempRoots) {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("formats indices and sanitizes illegal characters, trailing dots, and traversal names", () => {
+    assert.equal(formatIndex(0), "00");
+    assert.equal(formatIndex(4), "04");
+    assert.equal(formatIndex(12), "12");
+
+    assert.equal(sanitizeSegment("U1|Overview"), "U1_Overview");
+    assert.equal(sanitizeSegment("Unidad N˚ 1: Overview..."), "Unidad N˚ 1_ Overview");
+    assert.equal(sanitizeSegment(".."), "untitled");
+    assert.equal(sanitizeSegment("."), "untitled");
+    assert.equal(sanitizeSegment("a\x00b/c\\d?e*f<g>h\"i"), "ab_c_d_e_f_g_h_i");
+  });
+
+  it("resolves download filenames respecting the 4-level priority chain", () => {
+    assert.equal(
+      resolveDownloadFilename({
+        contentDisposition: `attachment; filename="old.doc"; filename*=UTF-8''Plantilla%20WBS.doc`,
+        bbFileHint: "hint.docx",
+        sourceUrl: "https://aulavirtual.upc.edu.pe/bbcswebdav/xid-1_1",
+        fallbackTitle: "ultraDocumentBody",
+        contentType: "application/pdf",
+      }),
+      "Plantilla WBS.doc",
+    );
+
+    assert.equal(
+      resolveDownloadFilename({
+        bbFileHint: "Trabajo Final - Project Statement 1ASI0728_202620.docx",
+        sourceUrl: "https://aulavirtual.upc.edu.pe/bbcswebdav/xid-1_1",
+        fallbackTitle: "ultraDocumentBody",
+      }),
+      "Trabajo Final - Project Statement 1ASI0728_202620.docx",
+    );
+
+    assert.equal(
+      resolveDownloadFilename({
+        sourceUrl: "https://aulavirtual.upc.edu.pe/bbcswebdav/courses/SI728/rubrics-v1.pdf",
+        fallbackTitle: "Rubric",
+      }),
+      "rubrics-v1.pdf",
+    );
+
+    assert.equal(
+      resolveDownloadFilename({
+        sourceUrl: "https://aulavirtual.upc.edu.pe/bbcswebdav/xid-999_1",
+        fallbackTitle: "Sílabo del curso",
+        contentType: "application/pdf; charset=utf-8",
+      }),
+      "Sílabo del curso.pdf",
+    );
+
+    assert.equal(
+      resolveDownloadFilename({
+        sourceUrl: "https://aulavirtual.upc.edu.pe/bbcswebdav/xid-999_1",
+        fallbackTitle: "ultraDocumentBody",
+        contentType: "application/pdf",
+      }),
+      "file.pdf",
+    );
+  });
+
+  it("blocks path traversal escapes in assertWithinRoot and AttemptWriter", async () => {
+    const base = await mkdtemp(path.join(os.tmpdir(), "bb-writer-sec-"));
+    tempRoots.push(base);
+
+    const attempt = await createAttemptDir(base, new Date(2026, 11, 18, 19, 30, 0));
+    assert.match(path.basename(attempt), /^attempt_20261218_193000/);
+    const writer = new AttemptWriter(attempt);
+
+    assert.throws(() => assertWithinRoot(attempt, path.join(attempt, "../escape")), /Path traversal blocked/);
+    await assert.rejects(() => writer.ensureDir("../escape"), /Path traversal blocked/);
+    await assert.rejects(() => writer.writeUrlShortcut("01_Unit/../../etc", "link", "https://example.com"), /Path traversal blocked/);
+  });
+
+  it("resolves filename collisions cleanly and commits .part files atomically without leftovers", async () => {
+    const base = await mkdtemp(path.join(os.tmpdir(), "bb-writer-ops-"));
+    tempRoots.push(base);
+
+    const attempt = await createAttemptDir(base);
+    const writer = new AttemptWriter(attempt);
+
+    const p1 = await writer.createPartFilePath("01_Info");
+    await writeFile(p1, "hello-1");
+    const rel1 = await writer.commitPartFile(p1, "01_Info", "guia.pdf");
+    assert.equal(rel1, "01_Info/guia.pdf");
+
+    const p2 = await writer.createPartFilePath("01_Info");
+    await writeFile(p2, "hello-2");
+    const rel2 = await writer.commitPartFile(p2, "01_Info", "guia.pdf");
+    assert.equal(rel2, "01_Info/guia (1).pdf");
+
+    const urlRel = await writer.writeUrlShortcut("01_Info", "00_E-Sílabo 2620", "https://u-planner.com/silabo");
+    assert.equal(urlRel, "01_Info/00_E-Sílabo 2620.url");
+    const urlText = await readFile(path.join(attempt, urlRel), "utf8");
+    assert.equal(urlText, "[InternetShortcut]\nURL=https://u-planner.com/silabo\n");
+
+    const files = await readdir(path.join(attempt, "01_Info"));
+    assert.equal(files.some((f) => f.endsWith(".part")), false);
+  });
+});

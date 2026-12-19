@@ -1,0 +1,159 @@
+{
+  "paging": {
+    "limit": 100,
+    "count": 10,
+    "offset": 0,
+    "nextPage": ""
+  },
+  "results": [
+    {
+      "id": "_75156526_1",
+      "parentId": "_74449586_1",
+      "position": 0,
+      "title": "E-Sílabo 2620",
+      "visibility": "VISIBLE",
+      "contentHandler": "resource/x-bb-externallink",
+      "contentDetail": {
+        "resource/x-bb-externallink": {
+          "url": "https://upc-e2g-post.u-planner.com/assessment/public/syllabus/share-link?sectionCode=UG-202620_1ASI0728-16363"
+        }
+      },
+      "hasRawText": false
+    },
+    {
+      "id": "_74449589_1",
+      "parentId": "_74449586_1",
+      "position": 1,
+      "title": "Información general",
+      "visibility": "VISIBLE",
+      "contentHandler": "resource/x-bb-lesson",
+      "contentDetail": {
+        "resource/x-bb-lesson": {
+          "isSequential": false,
+          "isLesson": true,
+          "hierarchyDisplay": "None",
+          "shouldHideToc": false,
+          "isBbPage": false,
+          "isFolder": true
+        }
+      },
+      "hasRawText": false
+    },
+    {
+      "id": "_74449590_1",
+      "parentId": "_74449586_1",
+      "position": 2,
+      "title": "Unidad N˚ 1: Overview",
+      "visibility": "VISIBLE",
+      "contentHandler": "resource/x-bb-lesson",
+      "contentDetail": {
+        "resource/x-bb-lesson": {
+          "isSequential": false,
+          "isLesson": true,
+          "hierarchyDisplay": "None",
+          "shouldHideToc": false,
+          "isBbPage": false,
+          "isFolder": true
+        }
+      },
+      "hasRawText": false
+    },
+    {
+      "id": "_74449591_1",
+      "parentId": "_74449586_1",
+      "position": 3,
+      "title": "Unidad N˚ 2: Software Architecture for Digital Transformation Key Technologies",
+      "visibility": "VISIBLE",
+      "contentHandler": "resource/x-bb-lesson",
+      "contentDetail": {
+        "resource/x-bb-lesson": {
+          "isSequential": false,
+          "isLesson": true,
+          "hierarchyDisplay": "None",
+          "shouldHideToc": false,
+          "isBbPage": false,
+          "isFolder": true
+        }
+      },
+      "hasRawText": false
+    },
+    {
+      "id": "_74449592_1",
+      "parentId": "_74449586_1",
+      "position": 4,
+      "title": "Unidad N˚ 3: Software Architecture for Digital Transformation Emerging Technologies",
+      "visibility": "VISIBLE",
+      "contentHandler": "resource/x-bb-lesson",
+      "contentDetail": {
+        "resource/x-bb-lesson": {
+          "isSequential": false,
+          "isLesson": true,
+          "hierarchyDisplay": "None",
+          "shouldHideToc": false,
+          "isBbPage": false,
+          "isFolder": true
+        }
+      },
+      "hasRawText": false
+    },
+    {
+      "id": "_74449593_1",
+      "parentId": "_74449586_1",
+      "position": 5,
+      "title": "Unidad N˚ 4: Comunicación efectiva & Trending Topics",
+      "visibility": "VISIBLE",
+      "contentHandler": "resource/x-bb-lesson",
+      "contentDetail": {
+        "resource/x-bb-lesson": {
+          "isSequential": false,
+          "isLesson": true,
+          "hierarchyDisplay": "None",
+          "shouldHideToc": false,
+          "isBbPage": false,
+          "isFolder": true
+        }
+      },
+      "hasRawText": false
+    },
+    {
+      "id": "_74449594_1",
+      "parentId": "_74449586_1",
+      "position": 6,
+      "title": "e-Bibliografía",
+      "visibility": "VISIBLE",
+      "contentHandler": "resource/x-bb-bltiplacement-Leganto",
+      "contentDetail": {},
+      "hasRawText": false
+    },
+    {
+      "id": "_74449595_1",
+      "parentId": "_74449586_1",
+      "position": 7,
+      "title": "Verifica tus trabajos",
+      "visibility": "VISIBLE",
+      "contentHandler": "resource/x-bb-asmt-test-link",
+      "contentDetail": {},
+      "hasRawText": false
+    },
+    {
+      "id": "_74449596_1",
+      "parentId": "_74449586_1",
+      "position": 8,
+      "title": "Tutor Virtual con IA",
+      "visibility": "VISIBLE",
+      "contentHandler": "resource/x-bb-bltiplacement-TutorIALAULT",
+      "contentDetail": {},
+      "hasRawText": false
+    },
+    {
+      "id": "_76555488_1",
+      "parentId": "_74449586_1",
+      "position": 9,
+      "title": "Verifica tus trabajos",
+      "visibility": "VISIBLE",
+      "contentHandler": "resource/x-bb-asmt-test-link",
+      "contentDetail": {},
+      "hasRawText": false
+    }
+  ]
+}
