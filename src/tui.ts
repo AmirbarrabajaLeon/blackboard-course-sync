@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import * as p from "@clack/prompts";
@@ -8,27 +9,45 @@ import { AuthError, listEnrolledCourses } from "./client.ts";
 import { exportSingleCourse } from "./runner.ts";
 import { loadCurlInput, parseCurlAuth, redactSecrets } from "./session.ts";
 import type { AuthSession, CliOptions, EnrolledCourse } from "./types.ts";
+import { expandUserPath } from "./writer.ts";
 
 const execFileAsync = promisify(execFile);
 
-const DEFAULT_OUT_DIR = "/tmp/bb-export";
-const DEFAULT_CURL_FILE = "/tmp/bb.curl";
+const DEFAULT_OUT_DIR = path.join(os.tmpdir(), "bb-export");
+const DEFAULT_CURL_FILE = path.join(os.tmpdir(), "bb.curl");
 
-interface ClipboardReader {
+export interface ClipboardReader {
   cmd: string;
   args: string[];
   label: string;
 }
 
-const CLIPBOARD_CANDIDATES: ClipboardReader[] = [
-  { cmd: "wl-paste", args: [], label: "wl-paste" },
-  { cmd: "xclip", args: ["-o", "-selection", "clipboard"], label: "xclip" },
-  { cmd: "xsel", args: ["-ob"], label: "xsel" },
-  { cmd: "pbpaste", args: [], label: "pbpaste" },
-];
+/**
+ * Return platform-appropriate clipboard reader commands in priority order.
+ */
+export function getClipboardCandidates(platform: NodeJS.Platform = process.platform): ClipboardReader[] {
+  if (platform === "win32") {
+    return [
+      { cmd: "pwsh.exe", args: ["-NoProfile", "-Command", "Get-Clipboard"], label: "pwsh" },
+      {
+        cmd: "powershell.exe",
+        args: ["-NoProfile", "-Command", "Get-Clipboard"],
+        label: "PowerShell",
+      },
+    ];
+  }
+  if (platform === "darwin") {
+    return [{ cmd: "pbpaste", args: [], label: "pbpaste" }];
+  }
+  return [
+    { cmd: "wl-paste", args: [], label: "wl-paste" },
+    { cmd: "xclip", args: ["-o", "-selection", "clipboard"], label: "xclip" },
+    { cmd: "xsel", args: ["-ob"], label: "xsel" },
+  ];
+}
 
 async function findExecutableInPath(cmd: string): Promise<string | undefined> {
-  const pathEnv = process.env.PATH ?? "";
+  const pathEnv = process.env.PATH ?? process.env.Path ?? "";
   for (const dir of pathEnv.split(path.delimiter)) {
     if (!dir) continue;
     const candidate = path.join(dir, cmd);
@@ -43,7 +62,7 @@ async function findExecutableInPath(cmd: string): Promise<string | undefined> {
 }
 
 async function detectClipboardReader(): Promise<ClipboardReader | undefined> {
-  for (const candidate of CLIPBOARD_CANDIDATES) {
+  for (const candidate of getClipboardCandidates()) {
     const found = await findExecutableInPath(candidate.cmd);
     if (found) return candidate;
   }
@@ -134,7 +153,7 @@ export async function runInteractiveTui(initialOpts: CliOptions): Promise<number
           source = picked;
         } else {
           p.log.info(
-            "No se detectó utilidad de portapapeles (wl-paste/xclip/xsel/pbpaste); leyendo desde archivo.",
+            "No se detectó utilidad de portapapeles (wl-paste/xclip/xsel/pbpaste/powershell.exe); leyendo desde archivo.",
           );
         }
 
@@ -239,7 +258,9 @@ export async function runInteractiveTui(initialOpts: CliOptions): Promise<number
       defaultValue: DEFAULT_OUT_DIR,
     });
     if (p.isCancel(outInput)) return cancelAndExit();
-    outDir = outInput.trim() || DEFAULT_OUT_DIR;
+    outDir = expandUserPath(outInput.trim() || DEFAULT_OUT_DIR);
+  } else {
+    outDir = expandUserPath(outDir);
   }
 
   const keepRepeatedImages = initialOpts.keepRepeatedImages;
