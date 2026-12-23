@@ -21,7 +21,7 @@ Downloads all accessible hosted course materials (`/bbcswebdav/...`) into isolat
 
 - [mise](https://mise.jdx.dev/) (pins `node 26.15.1` LTS and `pnpm 12.30.1` via `mise.toml`), or Node.js `>= 26.0.0` + `pnpm`
 - Active browser session in Blackboard Learn Ultra
-- Optional clipboard utility for one-Enter TUI input (`wl-clipboard` / `wl-paste` on Wayland, `xclip` or `xsel` on X11, or `pbpaste` on macOS); local file input always works as fallback without installing extra packages
+- Optional clipboard utility for one-Enter TUI input (`wl-clipboard` / `wl-paste` on Wayland, `xclip` or `xsel` on X11, `pbpaste` on macOS, or `powershell.exe` / `pwsh.exe` on Windows); local file input always works as fallback without installing extra packages
 
 ## Setup
 
@@ -41,7 +41,7 @@ Node 26 executes `.ts` files directly via native type stripping — no build ste
 
 ### Interactive Multi-Course TUI (Recommended)
 
-1. Open any authenticated tab of Blackboard Learn Ultra, open **DevTools → Network**, right-click any request to `aulavirtual.upc.edu.pe` and choose **Copy as cURL** (no specific course ID needed).
+1. Open any authenticated tab of Blackboard Learn Ultra, open **DevTools → Network**, right-click any request to `aulavirtual.upc.edu.pe` and choose **Copy as cURL (bash)** *(on Windows DevTools, pick **Copy as cURL (bash)** rather than `(cmd)`)*.
 2. Run:
 
 ```bash
@@ -77,7 +77,7 @@ rm -f /tmp/bb.curl
 | :--- | :-: | :-: | :--- |
 | `-i, --interactive` | No | `false` | Launch the interactive multi-course TUI wizard (requires TTY) |
 | `--curl <path \| ->` | Non-TTY | — | Path to a `Copy as cURL` file, or `-` to read from `stdin` |
-| `--out <dir>` | Non-TTY | `/tmp/bb-export` *(TUI)* | Parent output directory where `<Course>/attempt_YYYYMMDD_HHmmss/` is created |
+| `--out <dir>` | Non-TTY | `<tmpdir>/bb-export` *(TUI)* | Parent output directory (`~` and quoted paths supported) where `<Course>/attempt_YYYYMMDD_HHmmss/` is created |
 | `--course-id <_XXXXX_1>` | No | *(from URL)* | Internal Blackboard course ID override for non-interactive single-course runs |
 | `--max-mb <number>` | No | `200` | Maximum individual downloaded file size in MB (oversized files go to `omitidos`) |
 | `--timeout-ms <ms>` | No | `30000` | Per-request HTTP timeout in milliseconds |
@@ -131,3 +131,7 @@ mise exec -- pnpm audit --prod    # supply-chain vulnerability check
 - Assessments (`resource/x-bb-asmt-test-link`), LTI tools (`resource/x-bb-bltiplacement-*`, `resource/x-bb-blti-link`), interactive journals (`resource/x-bb-journallink`), and text-only pages are recorded in `omitidos` without failing the run.
 - External websites are saved as `.url` (`[InternetShortcut]`) references rather than scraped.
 - Incremental sync (`BACK-02`) and parallel multi-course downloads are intentionally out of scope for `v0.2.0` (courses run sequentially to avoid session throttling).
+
+## License
+
+MIT — see [LICENSE](LICENSE).
