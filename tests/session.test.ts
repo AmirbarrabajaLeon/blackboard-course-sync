@@ -106,6 +106,6 @@ describe("session.ts — tokenizeShellCommand & parseCurlSession", () => {
     );
 
     const windowsCmdCurl = `curl ^"https://aulavirtual.upc.edu.pe/learn/api/v1/users/me/memberships^" ^\r\n  -H ^"Cookie: sid=123^"`;
-    assert.throws(() => parseCurlAuth(windowsCmdCurl), /Copy as cURL \(bash\)/);
+    assert.throws(() => parseCurlAuth(windowsCmdCurl), /Copy as cURL \(bash \/ POSIX\)/);
   });
 });
