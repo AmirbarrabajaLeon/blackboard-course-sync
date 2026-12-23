@@ -1,6 +1,6 @@
 {
   "name": "blackboard-course-sync",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "description": "CLI extractor and interactive multi-course TUI with auditable reporting for Blackboard Learn Ultra (UPC)",
   "license": "MIT",
   "private": true,

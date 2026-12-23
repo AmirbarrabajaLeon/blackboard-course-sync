@@ -108,7 +108,7 @@ function printBanner(): void {
 
   console.log("");
   console.log(`  ${accent("█▄▄ █▄▄ ▄▄ █▀ █▄█ █▄░█ █▀▀")}`);
-  console.log(`  ${accent("█▄█ █▄█ ░░ ▄█ ░█░ █░▀█ █▄▄")}  ${dim("v0.2.0")}`);
+  console.log(`  ${accent("█▄█ █▄█ ░░ ▄█ ░█░ █░▀█ █▄▄")}  ${dim("v1.0.0")}`);
   console.log("");
 }
 
