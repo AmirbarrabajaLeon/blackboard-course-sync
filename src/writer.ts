@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { access, mkdir, rename, rm, rmdir, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { parseContentDisposition, ULTRA_DOCUMENT_BODY_TITLE } from "./parser.ts";
 
@@ -164,6 +165,31 @@ export function resolveDownloadFilename(opts: {
 }
 
 /**
+ * Normalize a user-supplied filesystem path: strips matching outer quotes (e.g. Windows
+ * Explorer "Copy as path") and expands a leading '~', '~/', or '~\' against homeDir.
+ */
+export function expandUserPath(rawPath: string, homeDir = os.homedir()): string {
+  let clean = rawPath.trim();
+  if (
+    clean.length >= 2 &&
+    ((clean.startsWith('"') && clean.endsWith('"')) ||
+      (clean.startsWith("'") && clean.endsWith("'")))
+  ) {
+    clean = clean.slice(1, -1).trim();
+  }
+
+  if (clean === "~") {
+    return homeDir;
+  }
+  if (clean.startsWith("~/") || clean.startsWith("~\\")) {
+    const rest = clean.slice(2);
+    return rest ? path.join(homeDir, rest) : homeDir;
+  }
+
+  return clean;
+}
+
+/**
  * Create an isolated per-run attempt directory (attempt_YYYYMMDD_HHmmss).
  */
 export async function createAttemptDir(outDir: string, now = new Date()): Promise<string> {
@@ -172,7 +198,7 @@ export async function createAttemptDir(outDir: string, now = new Date()): Promis
     `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}_` +
     `${pad2(now.getHours())}${pad2(now.getMinutes())}${pad2(now.getSeconds())}`;
 
-  const outAbs = path.resolve(outDir);
+  const outAbs = path.resolve(expandUserPath(outDir));
   await mkdir(outAbs, { recursive: true });
 
   for (let suffix = 0; suffix < 1000; suffix++) {
@@ -197,7 +223,7 @@ export async function createCourseAttemptDir(
   courseName: string,
   now = new Date(),
 ): Promise<string> {
-  const outAbs = path.resolve(outDir);
+  const outAbs = path.resolve(expandUserPath(outDir));
   const safeCourseDir = sanitizeSegment(courseName, "course", 100);
   const courseRootAbs = assertWithinRoot(outAbs, path.join(outAbs, safeCourseDir));
   return createAttemptDir(courseRootAbs, now);

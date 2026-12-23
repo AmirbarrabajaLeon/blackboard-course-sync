@@ -1,9 +1,11 @@
 import { readFile } from "node:fs/promises";
 import type { AuthSession, SessionConfig } from "./types.ts";
+import { expandUserPath } from "./writer.ts";
 
 const COURSE_URL_PATTERN = /(?:\/learn\/api\/v1|\/ultra)\/courses\/(_\d+_\d+)/;
 const VALID_COURSE_ID_PATTERN = /^_\d+_\d+$/;
 const BBROUTER_XSRF_PATTERN = /\bBbRouter=[^;]*?xsrf:([^;,\s]+)/;
+const WINDOWS_CMD_CURL_PATTERN = /\^\r?\n|\^"/;
 const ANSI_C_ESCAPES: Record<string, string> = {
   "\\": "\\",
   "'": "'",
@@ -202,7 +204,14 @@ export function parseCurlAuth(rawCurl: string): { auth: AuthSession; detectedCou
     }
   }
 
+  const looksLikeWindowsCmdCurl = WINDOWS_CMD_CURL_PATTERN.test(rawCurl);
+
   if (!rawUrl) {
+    if (looksLikeWindowsCmdCurl) {
+      throw new Error(
+        "Parece ser un 'Copy as cURL (cmd)' de Windows. Usa 'Copy as cURL (bash)' en DevTools.",
+      );
+    }
     throw new Error("No se encontró ninguna URL http/https en el comando cURL.");
   }
 
@@ -210,6 +219,11 @@ export function parseCurlAuth(rawCurl: string): { auth: AuthSession; detectedCou
   try {
     parsedUrl = new URL(rawUrl);
   } catch {
+    if (looksLikeWindowsCmdCurl) {
+      throw new Error(
+        "Parece ser un 'Copy as cURL (cmd)' de Windows. Usa 'Copy as cURL (bash)' en DevTools.",
+      );
+    }
     throw new Error("La URL extraída del comando cURL no es válida.");
   }
 
@@ -218,6 +232,11 @@ export function parseCurlAuth(rawCurl: string): { auth: AuthSession; detectedCou
 
   const cookie = cookies.join("; ").trim();
   if (!cookie) {
+    if (looksLikeWindowsCmdCurl) {
+      throw new Error(
+        "Parece ser un 'Copy as cURL (cmd)' de Windows. Usa 'Copy as cURL (bash)' en DevTools.",
+      );
+    }
     throw new Error(
       "No se encontró la cabecera Cookie ni el flag -b/--cookie en el comando cURL.",
     );
@@ -273,7 +292,7 @@ export async function loadCurlInput(curlPath: string): Promise<string> {
     }
     return Buffer.concat(chunks).toString("utf8");
   }
-  return readFile(curlPath, "utf8");
+  return readFile(expandUserPath(curlPath), "utf8");
 }
 
 /**
