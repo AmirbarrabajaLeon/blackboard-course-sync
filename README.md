@@ -8,7 +8,7 @@ Downloads all accessible hosted course materials (`/bbcswebdav/...`) into isolat
 
 - [mise](https://mise.jdx.dev/) (pins `node 26.15.1` LTS and `pnpm 12.30.1` via `mise.toml`), or Node.js `>= 26.0.0` + `pnpm`
 - Active browser session in Blackboard Learn Ultra
-- Optional clipboard utility for one-Enter TUI input (`wl-paste` on Wayland, `xclip`/`xsel` on X11, or `pbpaste` on macOS); local file input always works as fallback
+- Optional clipboard utility for one-Enter TUI input (`wl-clipboard` / `wl-paste` on Wayland, `xclip` or `xsel` on X11, or `pbpaste` on macOS); local file input always works as fallback without installing extra packages
 
 ## Setup
 
