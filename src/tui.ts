@@ -82,11 +82,23 @@ function cancelAndExit(): number {
   return 0;
 }
 
+function printBanner(): void {
+  const useColor = !process.env.NO_COLOR && Boolean(process.stdout.isTTY);
+  const accent = (text: string) => (useColor ? `\x1b[36m${text}\x1b[0m` : text);
+  const dim = (text: string) => (useColor ? `\x1b[2m${text}\x1b[0m` : text);
+
+  console.log("");
+  console.log(`  ${accent("█▄▄ █▄▄ ▄▄ █▀ █▄█ █▄░█ █▀▀")}`);
+  console.log(`  ${accent("█▄█ █▄█ ░░ ▄█ ░█░ █░▀█ █▄▄")}  ${dim("v0.2.0")}`);
+  console.log("");
+}
+
 /**
  * Interactive multi-course TUI wizard using @clack/prompts (runs strictly on real TTYs).
  */
 export async function runInteractiveTui(initialOpts: CliOptions): Promise<number> {
-  p.intro("blackboard-course-sync v0.2.0");
+  printBanner();
+  p.intro("Blackboard Learn Ultra · Multi-Course Extractor");
 
   const clipboardReader = await detectClipboardReader();
   let auth: AuthSession | undefined;
@@ -108,12 +120,12 @@ export async function runInteractiveTui(initialOpts: CliOptions): Promise<number
             options: [
               {
                 value: "clipboard",
-                label: "Portapapeles (Copy as cURL)",
-                hint: `100% en RAM vía ${clipboardReader.label}`,
+                label: "Leer del portapapeles (ya copié el cURL)",
+                hint: `lee automáticamente lo último copiado vía ${clipboardReader.label} (100% en RAM)`,
               },
               {
                 value: "file",
-                label: "Archivo local",
+                label: "Leer desde archivo local",
                 hint: `ej. ${DEFAULT_CURL_FILE}`,
               },
             ],
@@ -230,15 +242,7 @@ export async function runInteractiveTui(initialOpts: CliOptions): Promise<number
     outDir = outInput.trim() || DEFAULT_OUT_DIR;
   }
 
-  let keepRepeatedImages = initialOpts.keepRepeatedImages;
-  if (!initialOpts.keepRepeatedImages) {
-    const consolidate = await p.confirm({
-      message: "¿Consolidar imágenes decorativas repetidas en _repeated_images/?",
-      initialValue: true,
-    });
-    if (p.isCancel(consolidate)) return cancelAndExit();
-    keepRepeatedImages = !consolidate;
-  }
+  const keepRepeatedImages = initialOpts.keepRepeatedImages;
 
   const summaryLines: string[] = [];
   let hadFatalError = false;
