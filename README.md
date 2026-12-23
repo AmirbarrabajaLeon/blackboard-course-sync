@@ -4,6 +4,12 @@ CLI extractor and interactive multi-course TUI with auditable reporting for **Bl
 
 Downloads all accessible hosted course materials (`/bbcswebdav/...`) into isolated per-course attempt folders, preserves external links as `.url` shortcuts, and generates `_export_report.json` + `_export_report.md` classifying 100% of detected items (`descargados`, `links_externos`, `omitidos`, `fallidos`).
 
+## Preview
+
+![Interactive multi-course TUI in progress](docs/assets/tui-progress.png)
+
+![Export summary with 100% M-01 audit coverage](docs/assets/tui-summary.png)
+
 ## Requirements
 
 - [mise](https://mise.jdx.dev/) (pins `node 26.15.1` LTS and `pnpm 12.30.1` via `mise.toml`), or Node.js `>= 26.0.0` + `pnpm`
