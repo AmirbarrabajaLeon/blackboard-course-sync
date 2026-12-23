@@ -209,7 +209,7 @@ export function parseCurlAuth(rawCurl: string): { auth: AuthSession; detectedCou
   if (!rawUrl) {
     if (looksLikeWindowsCmdCurl) {
       throw new Error(
-        "Parece ser un 'Copy as cURL (cmd)' de Windows. Usa 'Copy as cURL (bash)' en DevTools.",
+        "Parece ser un 'Copy as cURL (cmd/Windows)'. Usa 'Copy as cURL (bash / POSIX)' en DevTools.",
       );
     }
     throw new Error("No se encontró ninguna URL http/https en el comando cURL.");
@@ -221,7 +221,7 @@ export function parseCurlAuth(rawCurl: string): { auth: AuthSession; detectedCou
   } catch {
     if (looksLikeWindowsCmdCurl) {
       throw new Error(
-        "Parece ser un 'Copy as cURL (cmd)' de Windows. Usa 'Copy as cURL (bash)' en DevTools.",
+        "Parece ser un 'Copy as cURL (cmd/Windows)'. Usa 'Copy as cURL (bash / POSIX)' en DevTools.",
       );
     }
     throw new Error("La URL extraída del comando cURL no es válida.");
@@ -234,7 +234,7 @@ export function parseCurlAuth(rawCurl: string): { auth: AuthSession; detectedCou
   if (!cookie) {
     if (looksLikeWindowsCmdCurl) {
       throw new Error(
-        "Parece ser un 'Copy as cURL (cmd)' de Windows. Usa 'Copy as cURL (bash)' en DevTools.",
+        "Parece ser un 'Copy as cURL (cmd/Windows)'. Usa 'Copy as cURL (bash / POSIX)' en DevTools.",
       );
     }
     throw new Error(
