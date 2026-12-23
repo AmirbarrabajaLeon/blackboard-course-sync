@@ -6,9 +6,16 @@ Downloads all accessible hosted course materials (`/bbcswebdav/...`) into isolat
 
 ## Preview
 
+![Interactive multi-course TUI demo](docs/assets/demo.gif)
+
+<details>
+<summary>Static screenshots (real UPC 3-course export)</summary>
+
 ![Interactive multi-course TUI in progress](docs/assets/tui-progress.png)
 
 ![Export summary with 100% M-01 audit coverage](docs/assets/tui-summary.png)
+
+</details>
 
 ## Requirements
 
