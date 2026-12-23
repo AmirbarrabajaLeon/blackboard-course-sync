@@ -1,14 +1,24 @@
-import { randomUUID } from "node:crypto";
-import { access, mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { access, mkdir, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseContentDisposition, ULTRA_DOCUMENT_BODY_TITLE } from "./parser.ts";
 
 const VALID_EXTENSION_PATTERN = /\.[a-z0-9]{1,10}$/i;
 const VALID_EXTNAME_ONLY_PATTERN = /^\.[a-z0-9]{1,10}$/i;
+const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico"]);
 
 function extractValidExtension(filename: string): string {
   const ext = path.posix.extname(filename);
   return VALID_EXTNAME_ONLY_PATTERN.test(ext) ? ext : "";
+}
+
+/**
+ * Return true iff filename ends with a recognized image extension.
+ */
+export function isImageFilename(filename: string): boolean {
+  const ext = extractValidExtension(filename).toLowerCase();
+  return IMAGE_EXTENSIONS.has(ext);
 }
 
 const MIME_EXTENSIONS: Record<string, string> = {
@@ -271,6 +281,61 @@ export class AttemptWriter {
     const finalAbs = await this.resolveUniqueFilePath(dirAbs, `${safeBase}.url`);
     await writeFile(finalAbs, `[InternetShortcut]\nURL=${targetUrl}\n`, "utf8");
     return path.relative(this.attemptDir, finalAbs).split(path.sep).join("/");
+  }
+
+  private resolveRelFile(relPath: string): string {
+    const rawSegments = relPath.split("/").filter((seg) => seg.length > 0);
+    if (rawSegments.length === 0) {
+      throw new Error(`Invalid relative file path: '${relPath}'`);
+    }
+    const safeSegments: string[] = [];
+    for (const seg of rawSegments) {
+      if (seg === "." || seg === ".." || seg.includes("/") || seg.includes("\\") || seg.includes("\0")) {
+        throw new Error(`Path traversal blocked in file segment: '${seg}'`);
+      }
+      safeSegments.push(seg);
+    }
+    const target = path.join(this.attemptDir, ...safeSegments);
+    return assertWithinRoot(this.attemptDir, target);
+  }
+
+  private async pruneEmptyParents(startDirAbs: string): Promise<void> {
+    let current = path.resolve(startDirAbs);
+    while (current !== this.attemptDir && current.startsWith(this.attemptDir + path.sep)) {
+      try {
+        await rmdir(current);
+      } catch {
+        break;
+      }
+      current = path.dirname(current);
+    }
+  }
+
+  async hashFileSha256(relPath: string): Promise<string> {
+    const targetAbs = this.resolveRelFile(relPath);
+    return new Promise((resolve, reject) => {
+      const hash = createHash("sha256");
+      const stream = createReadStream(targetAbs);
+      stream.on("data", (chunk) => hash.update(chunk));
+      stream.once("error", reject);
+      stream.once("end", () => resolve(hash.digest("hex")));
+    });
+  }
+
+  async moveFile(fromRelPath: string, toRelDir: string, desiredFilename: string): Promise<string> {
+    const srcAbs = this.resolveRelFile(fromRelPath);
+    const destDirAbs = await this.ensureDir(toRelDir);
+    const safeName = sanitizeSegment(desiredFilename, "file.bin");
+    const destAbs = await this.resolveUniqueFilePath(destDirAbs, safeName);
+    await rename(srcAbs, destAbs);
+    await this.pruneEmptyParents(path.dirname(srcAbs));
+    return path.relative(this.attemptDir, destAbs).split(path.sep).join("/");
+  }
+
+  async removeFileAndPruneEmptyDirs(relPath: string): Promise<void> {
+    const targetAbs = this.resolveRelFile(relPath);
+    await rm(targetAbs, { force: true });
+    await this.pruneEmptyParents(path.dirname(targetAbs));
   }
 
   async writeTextFile(filename: string, content: string): Promise<string> {

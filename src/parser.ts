@@ -10,6 +10,14 @@ import type {
 export const ULTRA_DOCUMENT_BODY_TITLE = "ultraDocumentBody";
 
 const NON_HTTP_SCHEME_PATTERN = /^(?:mailto|tel|javascript|data|blob):/i;
+const YOUTUBE_HOSTS = new Set([
+  "youtube.com",
+  "www.youtube.com",
+  "m.youtube.com",
+  "youtube-nocookie.com",
+  "www.youtube-nocookie.com",
+]);
+const YOUTUBE_EMBED_PATH_PATTERN = /^\/embed\/([A-Za-z0-9_-]{6,32})\/?$/;
 
 interface BbFileMetadata {
   displayName?: unknown;
@@ -73,6 +81,78 @@ export function normalizeHttpUrl(rawUrl: string | undefined, baseUrl: string): s
 }
 
 /**
+ * Normalize noisy external embed URLs (currently YouTube /embed/<ID>) into canonical watch URLs.
+ * Always fail-safe: returns the original URL unchanged if it does not match.
+ */
+export function normalizeExternalUrl(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    if (!YOUTUBE_HOSTS.has(u.hostname.toLowerCase())) {
+      return rawUrl;
+    }
+    const match = u.pathname.match(YOUTUBE_EMBED_PATH_PATTERN);
+    if (!match?.[1]) {
+      return rawUrl;
+    }
+    const videoId = match[1];
+    const startRaw = u.searchParams.get("start") ?? u.searchParams.get("t");
+    const watch = new URL("https://www.youtube.com/watch");
+    watch.searchParams.set("v", videoId);
+    if (startRaw && /^\d+s?$/i.test(startRaw.trim())) {
+      const secs = startRaw.trim().replace(/s$/i, "");
+      if (Number(secs) > 0) {
+        watch.searchParams.set("t", `${secs}s`);
+      }
+    }
+    return watch.href;
+  } catch {
+    return rawUrl;
+  }
+}
+
+/**
+ * Derive a descriptive shortcut name from an external URL when anchor text and bbfile hints are absent.
+ */
+export function deriveExternalLinkName(urlStr: string, fallbackTitle: string): string {
+  try {
+    const u = new URL(urlStr);
+    const host = u.hostname.replace(/^www\./i, "").toLowerCase();
+
+    if (YOUTUBE_HOSTS.has(u.hostname.toLowerCase())) {
+      const videoId = u.searchParams.get("v")?.trim();
+      if (videoId) {
+        return `youtube_${videoId}`;
+      }
+    }
+    if (host === "youtu.be") {
+      const shortId = u.pathname.split("/").filter(Boolean)[0]?.trim();
+      if (shortId) {
+        return `youtube_${shortId}`;
+      }
+    }
+
+    const segments = u.pathname.split("/").filter(Boolean);
+    for (let i = segments.length - 1; i >= 0; i--) {
+      const rawSeg = segments[i]!;
+      let decoded = rawSeg;
+      try {
+        decoded = decodeURIComponent(rawSeg);
+      } catch {
+        // Keep raw segment if percent-encoding is malformed
+      }
+      const clean = decoded.trim();
+      if (clean.length >= 2 && !/^\d+$/.test(clean)) {
+        return `${host}_${clean}`;
+      }
+    }
+
+    return host || fallbackTitle;
+  } catch {
+    return fallbackTitle;
+  }
+}
+
+/**
  * Return true iff rawUrl resolves to a hosted WebDAV file under baseUrl (/bbcswebdav/...).
  */
 export function isBlackboardFile(rawUrl: string, baseUrl: string): boolean {
@@ -99,16 +179,63 @@ export function classifyContentHandler(handler: string | undefined): HandlerActi
   if (handler === "resource/x-bb-document") {
     return { kind: "document" };
   }
+  if (handler === "resource/x-bb-file") {
+    return { kind: "file" };
+  }
   if (handler === "resource/x-bb-externallink") {
     return { kind: "externallink" };
   }
   if (handler === "resource/x-bb-asmt-test-link") {
     return { kind: "omit", reason: "assessment_not_downloadable" };
   }
-  if (handler?.startsWith("resource/x-bb-bltiplacement-")) {
+  if (
+    handler === "resource/x-bb-blti-link" ||
+    handler?.startsWith("resource/x-bb-bltiplacement-")
+  ) {
     return { kind: "omit", reason: "lti_tool_not_downloadable" };
   }
+  if (handler === "resource/x-bb-journallink") {
+    return { kind: "omit", reason: "interactive_tool_not_downloadable" };
+  }
   return { kind: "omit", reason: `unsupported_handler:${handler || "unknown"}` };
+}
+
+export interface BbFileNodeInfo {
+  url: string;
+  fileName?: string;
+  associationMode?: string;
+}
+
+/**
+ * Extract downloadable WebDAV URL and original filename from a standalone resource/x-bb-file node.
+ * Prefers permanentUrl over viewerUrl.
+ */
+export function extractBbFileInfo(node: BbContentNode): BbFileNodeInfo | null {
+  const detail = node.contentDetail?.["resource/x-bb-file"];
+  if (!detail || typeof detail !== "object" || Array.isArray(detail)) {
+    return null;
+  }
+  const detailObj = detail as { fileAssociationMode?: unknown; file?: unknown };
+  const fileObj = detailObj.file;
+  if (!fileObj || typeof fileObj !== "object" || Array.isArray(fileObj)) {
+    return null;
+  }
+  const file = fileObj as {
+    permanentUrl?: unknown;
+    viewerUrl?: unknown;
+    fileName?: unknown;
+  };
+  const url = firstNonEmptyString(file.permanentUrl, file.viewerUrl);
+  if (!url) return null;
+
+  const fileName = firstNonEmptyString(file.fileName);
+  const associationMode = firstNonEmptyString(detailObj.fileAssociationMode);
+
+  return {
+    url,
+    ...(fileName !== undefined ? { fileName } : {}),
+    ...(associationMode !== undefined ? { associationMode } : {}),
+  };
 }
 
 /**
@@ -144,8 +271,12 @@ export function extractRefsFromHtml(
   let skippedDuplicates = 0;
 
   for (const anchor of root.querySelectorAll("a[href]")) {
-    const resolved = normalizeHttpUrl(anchor.getAttribute("href"), baseUrl);
-    if (!resolved) continue;
+    const rawResolved = normalizeHttpUrl(anchor.getAttribute("href"), baseUrl);
+    if (!rawResolved) continue;
+
+    const resolved = isBlackboardFile(rawResolved, baseUrl)
+      ? rawResolved
+      : normalizeExternalUrl(rawResolved);
 
     if (seenUrls.has(resolved)) {
       skippedDuplicates++;
