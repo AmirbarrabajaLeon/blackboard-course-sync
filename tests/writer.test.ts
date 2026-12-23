@@ -7,6 +7,7 @@ import {
   AttemptWriter,
   assertWithinRoot,
   createAttemptDir,
+  createCourseAttemptDir,
   formatIndex,
   isImageFilename,
   resolveDownloadFilename,
@@ -180,5 +181,21 @@ describe("writer.ts — sanitization, path safety, collisions, and atomic writes
 
     const rootEntries = await readdir(attempt);
     assert.deepEqual(rootEntries.sort(), ["_repeated_images"]);
+  });
+
+  it("creates sanitized per-course attempt directories without duplicating course name or escaping outDir", async () => {
+    const base = await mkdtemp(path.join(os.tmpdir(), "bb-writer-course-"));
+    tempRoots.push(base);
+
+    const ts = new Date(2026, 11, 22, 21, 15, 0);
+    const attempt = await createCourseAttemptDir(base, "Taller: Software / II ..", ts);
+
+    assert.equal(path.basename(attempt), "attempt_20261222_211500");
+    assert.equal(path.basename(path.dirname(attempt)), "Taller_ Software _ II");
+    assert.equal(path.dirname(path.dirname(attempt)), path.resolve(base));
+
+    const traversal = await createCourseAttemptDir(base, "..", ts);
+    assert.equal(path.basename(path.dirname(traversal)), "course");
+    assert.equal(path.dirname(path.dirname(traversal)), path.resolve(base));
   });
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { parseCurlSession, redactSecrets, tokenizeShellCommand } from "../src/session.ts";
+import { parseCurlAuth, parseCurlSession, redactSecrets, tokenizeShellCommand } from "../src/session.ts";
 
 describe("session.ts — tokenizeShellCommand & parseCurlSession", () => {
   it("parses Firefox multiline Copy as cURL with Cookie and x-blackboard-xsrf headers", () => {
@@ -75,5 +75,34 @@ describe("session.ts — tokenizeShellCommand & parseCurlSession", () => {
     assert.equal(clean.includes("AKIATEST"), false);
     assert.match(clean, /X-Amz-Signature=\[REDACTED\]/);
     assert.match(clean, /&ok=1/);
+  });
+
+  it("parses auth-only cURL commands without courseId and tracks xsrfSource", () => {
+    const withHeader = parseCurlAuth(
+      `curl 'https://aulavirtual.upc.edu.pe/learn/api/v1/users/me/memberships?expand=course' -H 'x-blackboard-xsrf: hdr-tok' -H 'Cookie: sid=1; BbRouter=xsrf:ignored'`,
+    );
+    assert.equal(withHeader.auth.baseUrl, "https://aulavirtual.upc.edu.pe");
+    assert.equal(withHeader.auth.xsrfToken, "hdr-tok");
+    assert.equal(withHeader.auth.xsrfSource, "header");
+    assert.equal(withHeader.detectedCourseId, undefined);
+
+    const withBbRouter = parseCurlAuth(
+      `curl 'https://aulavirtual.upc.edu.pe/ultra/courses/_554430_1/outline' -b 'BbRouter=expires:1,xsrf:auto-tok'`,
+    );
+    assert.equal(withBbRouter.auth.xsrfToken, "auto-tok");
+    assert.equal(withBbRouter.auth.xsrfSource, "bbrouter");
+    assert.equal(withBbRouter.detectedCourseId, "_554430_1");
+
+    const withoutXsrf = parseCurlAuth(
+      `curl 'https://aulavirtual.upc.edu.pe/ultra/course' -b 'JSESSIONID=only-cookie'`,
+    );
+    assert.equal(withoutXsrf.auth.xsrfToken, undefined);
+    assert.equal(withoutXsrf.auth.xsrfSource, undefined);
+    assert.equal(withoutXsrf.detectedCourseId, undefined);
+
+    assert.throws(
+      () => parseCurlAuth(`curl 'https://aulavirtual.upc.edu.pe/ultra/course'`),
+      /Cookie/,
+    );
   });
 });

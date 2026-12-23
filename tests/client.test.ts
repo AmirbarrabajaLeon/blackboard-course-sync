@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { AuthError, BlackboardClient } from "../src/client.ts";
+import { AuthError, BlackboardClient, listEnrolledCourses } from "../src/client.ts";
 import { AttemptWriter, createAttemptDir } from "../src/writer.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -326,5 +326,146 @@ describe("client.ts — T0, paginated T1, and streaming T2 via local HTTP mocks"
     // Verify zero .part files remain on disk
     const dirFiles = (await readdir(path.join(attempt, "01_Info"))).sort();
     assert.deepEqual(dirFiles, ["Plantilla WBS.doc", "upc-pre-si728-architecture_v1.pdf"]);
+  });
+
+  it("discovers enrolled courses via T0b pagination, deduplicates by internalId, sorts active first, and surfaces 401/403 AuthError", async () => {
+    const seenHeaders: Array<{ cookie?: string; xsrf?: string }> = [];
+    let failMode: 0 | 401 | 403 = 0;
+
+    const { server, baseUrl } = await listenServer((req, res) => {
+      const u = new URL(req.url ?? "/", baseUrl);
+      seenHeaders.push({
+        cookie: req.headers.cookie,
+        xsrf: req.headers["x-blackboard-xsrf"] as string | undefined,
+      });
+
+      if (failMode !== 0) {
+        res.writeHead(failMode, { "content-type": "application/json" });
+        res.end(JSON.stringify({ status: failMode }));
+        return;
+      }
+
+      if (u.pathname === "/learn/api/v1/users/me/memberships") {
+        assert.equal(u.searchParams.get("expand"), "course");
+        const offset = Number(u.searchParams.get("offset") ?? "0");
+        res.writeHead(200, { "content-type": "application/json" });
+        if (offset === 0) {
+          res.end(
+            JSON.stringify({
+              paging: { limit: 200, offset: 0, count: 3, nextPage: "?limit=200&offset=2" },
+              results: [
+                {
+                  courseId: "_200_1",
+                  isAvailable: true,
+                  course: {
+                    id: "_200_1",
+                    courseId: "1ASI0999-OLD",
+                    displayName: "Zeta Cerrado",
+                    isClosed: true,
+                    isOrganization: false,
+                    term: { name: "202510-AC" },
+                  },
+                },
+                {
+                  courseId: "_100_1",
+                  isAvailable: true,
+                  course: {
+                    id: "_100_1",
+                    courseId: "1ASI0728-2620-16363",
+                    displayName: "Arquitecturas De Software Emergentes - Presencial",
+                    isClosed: false,
+                    isOrganization: false,
+                    term: { name: "202620-AC" },
+                  },
+                },
+              ],
+            }),
+          );
+        } else {
+          res.end(
+            JSON.stringify({
+              paging: { limit: 200, offset: 2, count: 3, nextPage: "" },
+              results: [
+                // Duplicate internalId should be ignored
+                {
+                  courseId: "_100_1",
+                  isAvailable: true,
+                  course: { id: "_100_1", displayName: "Duplicado" },
+                },
+                {
+                  courseId: "_300_1",
+                  isAvailable: true,
+                  course: {
+                    id: "_300_1",
+                    displayId: "1ASI0438-2620-9053",
+                    name: "Calidad Y Mejora De Procesos",
+                    isClosed: false,
+                    isOrganization: false,
+                    term: { name: "202620-AC" },
+                  },
+                },
+              ],
+            }),
+          );
+        }
+        return;
+      }
+
+      res.writeHead(404).end();
+    });
+    servers.push(server);
+
+    const auth = {
+      baseUrl,
+      cookie: "JSESSIONID=t0b-cookie",
+      xsrfToken: "t0b-xsrf",
+      xsrfSource: "header" as const,
+    };
+
+    const courses = await listEnrolledCourses(auth, { timeoutMs: 2000 });
+    assert.deepEqual(courses, [
+      {
+        internalId: "_100_1",
+        courseName: "Arquitecturas De Software Emergentes - Presencial",
+        academicCode: "1ASI0728-2620-16363",
+        termName: "202620-AC",
+        isAvailable: true,
+        isClosed: false,
+        isOrganization: false,
+      },
+      {
+        internalId: "_300_1",
+        courseName: "Calidad Y Mejora De Procesos",
+        academicCode: "1ASI0438-2620-9053",
+        termName: "202620-AC",
+        isAvailable: true,
+        isClosed: false,
+        isOrganization: false,
+      },
+      {
+        internalId: "_200_1",
+        courseName: "Zeta Cerrado",
+        academicCode: "1ASI0999-OLD",
+        termName: "202510-AC",
+        isAvailable: true,
+        isClosed: true,
+        isOrganization: false,
+      },
+    ]);
+
+    assert.equal(seenHeaders[0]?.cookie, "JSESSIONID=t0b-cookie");
+    assert.equal(seenHeaders[0]?.xsrf, "t0b-xsrf");
+
+    failMode = 401;
+    await assert.rejects(
+      () => listEnrolledCourses(auth, { timeoutMs: 2000 }),
+      (err) => err instanceof AuthError && err.status === 401,
+    );
+
+    failMode = 403;
+    await assert.rejects(
+      () => listEnrolledCourses(auth, { timeoutMs: 2000 }),
+      (err) => err instanceof AuthError && err.status === 403,
+    );
   });
 });
