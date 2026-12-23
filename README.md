@@ -130,7 +130,7 @@ mise exec -- pnpm audit --prod    # supply-chain vulnerability check
 - Does not automate SSO/MFA login, read browser cookie stores, or bypass preview-only / restricted file permissions (`HTTP 403` files are logged in `omitidos`).
 - Assessments (`resource/x-bb-asmt-test-link`), LTI tools (`resource/x-bb-bltiplacement-*`, `resource/x-bb-blti-link`), interactive journals (`resource/x-bb-journallink`), and text-only pages are recorded in `omitidos` without failing the run.
 - External websites are saved as `.url` (`[InternetShortcut]`) references rather than scraped.
-- Incremental sync (`BACK-02`) and parallel multi-course downloads are intentionally out of scope for `v0.2.0` (courses run sequentially to avoid session throttling).
+- Incremental sync (`BACK-02`) and parallel multi-course downloads are intentionally out of scope for `v1.0.0` (courses run sequentially to avoid session throttling).
 
 ## License
 
