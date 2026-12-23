@@ -189,6 +189,20 @@ export async function createAttemptDir(outDir: string, now = new Date()): Promis
   throw new Error(`No se pudo crear un directorio de intento único en ${outAbs}`);
 }
 
+/**
+ * Create a per-course isolated attempt directory: <outDir>/<courseName>/attempt_YYYYMMDD_HHmmss/.
+ */
+export async function createCourseAttemptDir(
+  outDir: string,
+  courseName: string,
+  now = new Date(),
+): Promise<string> {
+  const outAbs = path.resolve(outDir);
+  const safeCourseDir = sanitizeSegment(courseName, "course", 100);
+  const courseRootAbs = assertWithinRoot(outAbs, path.join(outAbs, safeCourseDir));
+  return createAttemptDir(courseRootAbs, now);
+}
+
 async function fileExists(filePath: string): Promise<boolean> {
   try {
     await access(filePath);

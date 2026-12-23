@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import type { SessionConfig } from "./types.ts";
+import type { AuthSession, SessionConfig } from "./types.ts";
 
 const COURSE_URL_PATTERN = /(?:\/learn\/api\/v1|\/ultra)\/courses\/(_\d+_\d+)/;
 const VALID_COURSE_ID_PATTERN = /^_\d+_\d+$/;
@@ -104,9 +104,35 @@ export function tokenizeShellCommand(input: string): string[] {
 }
 
 /**
- * Parse a "Copy as cURL" command into a validated SessionConfig without leaking secrets.
+ * Extract an internal Blackboard course ID (_XXXXX_1) from a learn API or Ultra course URL.
  */
-export function parseCurlSession(rawCurl: string, courseIdOverride?: string): SessionConfig {
+export function extractCourseIdFromUrl(rawUrl: string): string | undefined {
+  try {
+    const parsedUrl = new URL(rawUrl);
+    const match = parsedUrl.pathname.match(COURSE_URL_PATTERN);
+    return match?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Validate and trim an explicit internal Blackboard course ID (_XXXXX_1).
+ */
+export function validateCourseId(rawId: string): string {
+  const trimmed = rawId.trim();
+  if (!VALID_COURSE_ID_PATTERN.test(trimmed)) {
+    throw new Error(
+      `El --course-id '${trimmed}' no tiene el formato esperado (_XXXXX_1).`,
+    );
+  }
+  return trimmed;
+}
+
+/**
+ * Parse a "Copy as cURL" command into an AuthSession without requiring a courseId in the URL.
+ */
+export function parseCurlAuth(rawCurl: string): { auth: AuthSession; detectedCourseId?: string } {
   const tokens = tokenizeShellCommand(rawCurl);
   if (tokens.length === 0) {
     throw new Error("El archivo/entrada cURL está vacío.");
@@ -115,6 +141,7 @@ export function parseCurlSession(rawCurl: string, courseIdOverride?: string): Se
   let rawUrl: string | undefined;
   const cookies: string[] = [];
   let xsrfToken: string | undefined;
+  let xsrfSource: "header" | "bbrouter" | undefined;
 
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]!;
@@ -138,6 +165,7 @@ export function parseCurlSession(rawCurl: string, courseIdOverride?: string): Se
           cookies.push(value);
         } else if (name === "x-blackboard-xsrf" && value) {
           xsrfToken = value;
+          xsrfSource = "header";
         }
       }
       continue;
@@ -152,6 +180,7 @@ export function parseCurlSession(rawCurl: string, courseIdOverride?: string): Se
           cookies.push(value);
         } else if (name === "x-blackboard-xsrf" && value) {
           xsrfToken = value;
+          xsrfSource = "header";
         }
       }
       continue;
@@ -185,26 +214,7 @@ export function parseCurlSession(rawCurl: string, courseIdOverride?: string): Se
   }
 
   const baseUrl = parsedUrl.origin;
-
-  let courseId: string | undefined;
-  if (courseIdOverride !== undefined) {
-    const trimmed = courseIdOverride.trim();
-    if (!VALID_COURSE_ID_PATTERN.test(trimmed)) {
-      throw new Error(
-        `El --course-id '${trimmed}' no tiene el formato esperado (_XXXXX_1).`,
-      );
-    }
-    courseId = trimmed;
-  } else {
-    const match = parsedUrl.pathname.match(COURSE_URL_PATTERN);
-    courseId = match?.[1];
-  }
-
-  if (!courseId) {
-    throw new Error(
-      "No se pudo detectar el ID interno del curso (_XXXXX_1) en la URL del cURL. Usa --course-id <_XXXXX_1>.",
-    );
-  }
+  const detectedCourseId = extractCourseIdFromUrl(parsedUrl.href);
 
   const cookie = cookies.join("; ").trim();
   if (!cookie) {
@@ -217,12 +227,39 @@ export function parseCurlSession(rawCurl: string, courseIdOverride?: string): Se
     const bbRouterMatch = cookie.match(BBROUTER_XSRF_PATTERN);
     if (bbRouterMatch?.[1]) {
       xsrfToken = bbRouterMatch[1];
+      xsrfSource = "bbrouter";
     }
   }
 
-  return xsrfToken
-    ? { baseUrl, courseId, cookie, xsrfToken }
-    : { baseUrl, courseId, cookie };
+  const auth: AuthSession = {
+    baseUrl,
+    cookie,
+    ...(xsrfToken !== undefined ? { xsrfToken } : {}),
+    ...(xsrfSource !== undefined ? { xsrfSource } : {}),
+  };
+
+  return detectedCourseId !== undefined ? { auth, detectedCourseId } : { auth };
+}
+
+/**
+ * Parse a "Copy as cURL" command into a validated SessionConfig without leaking secrets.
+ */
+export function parseCurlSession(rawCurl: string, courseIdOverride?: string): SessionConfig {
+  const { auth, detectedCourseId } = parseCurlAuth(rawCurl);
+
+  const courseId =
+    courseIdOverride !== undefined ? validateCourseId(courseIdOverride) : detectedCourseId;
+
+  if (!courseId) {
+    throw new Error(
+      "No se pudo detectar el ID interno del curso (_XXXXX_1) en la URL del cURL. Usa --course-id <_XXXXX_1>.",
+    );
+  }
+
+  return {
+    ...auth,
+    courseId,
+  };
 }
 
 /**

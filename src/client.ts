@@ -4,10 +4,13 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
 import type {
+  AuthSession,
   BbChildrenResponse,
   BbContentNode,
+  BbPaging,
   CourseMeta,
   DownloadResult,
+  EnrolledCourse,
   SessionConfig,
 } from "./types.ts";
 import { resolveDownloadFilename, type AttemptWriter } from "./writer.ts";
@@ -32,6 +35,106 @@ class MaxSizeExceededError extends Error {
   }
 }
 
+function buildApiHeaders(auth: AuthSession): Record<string, string> {
+  return {
+    Cookie: auth.cookie,
+    Accept: "application/json",
+    ...(auth.xsrfToken ? { "x-blackboard-xsrf": auth.xsrfToken } : {}),
+  };
+}
+
+function asRecord(val: unknown): Record<string, unknown> | undefined {
+  return val && typeof val === "object" && !Array.isArray(val)
+    ? (val as Record<string, unknown>)
+    : undefined;
+}
+
+function nonEmptyString(val: unknown): string | undefined {
+  return typeof val === "string" && val.trim() !== "" ? val.trim() : undefined;
+}
+
+/**
+ * T0b: paginated fetch of enrolled courses via /learn/api/v1/users/me/memberships.
+ */
+export async function listEnrolledCourses(
+  auth: AuthSession,
+  opts?: { timeoutMs?: number },
+): Promise<EnrolledCourse[]> {
+  const limit = 200;
+  const maxPages = 50;
+  const timeoutMs = opts?.timeoutMs ?? 30_000;
+  const byId = new Map<string, EnrolledCourse>();
+  let offset = 0;
+
+  for (let page = 0; page < maxPages; page++) {
+    const url = `${auth.baseUrl}/learn/api/v1/users/me/memberships?expand=course&limit=${limit}&offset=${offset}`;
+
+    const res = await fetch(url, {
+      method: "GET",
+      headers: buildApiHeaders(auth),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    if (res.status === 401 || res.status === 403) {
+      await res.body?.cancel();
+      throw new AuthError(res.status, `Authentication failed (HTTP ${res.status})`);
+    }
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new Error(`HTTP ${res.status}`);
+    }
+
+    const raw: unknown = await res.json();
+    const obj = asRecord(raw);
+    const results = Array.isArray(obj?.results) ? obj.results : [];
+    const paging = asRecord(obj?.paging) as BbPaging | undefined;
+
+    for (const item of results) {
+      const entry = asRecord(item);
+      if (!entry) continue;
+
+      const course = asRecord(entry.course);
+      const internalId = nonEmptyString(entry.courseId) ?? nonEmptyString(course?.id);
+      if (!internalId || byId.has(internalId)) continue;
+
+      const courseName =
+        nonEmptyString(course?.displayName) ?? nonEmptyString(course?.name) ?? internalId;
+      const academicCode =
+        nonEmptyString(course?.courseId) ?? nonEmptyString(course?.displayId);
+      const term = asRecord(course?.term);
+      const termName = nonEmptyString(term?.name);
+
+      byId.set(internalId, {
+        internalId,
+        courseName,
+        ...(academicCode !== undefined ? { academicCode } : {}),
+        ...(termName !== undefined ? { termName } : {}),
+        isAvailable: typeof entry.isAvailable === "boolean" ? entry.isAvailable : true,
+        isClosed: typeof course?.isClosed === "boolean" ? course.isClosed : false,
+        isOrganization:
+          typeof course?.isOrganization === "boolean" ? course.isOrganization : false,
+      });
+    }
+
+    if (results.length === 0) break;
+    offset += results.length;
+
+    const hasNextPage =
+      typeof paging?.nextPage === "string" && paging.nextPage.trim() !== "";
+    const hasMoreByCount =
+      typeof paging?.count === "number" && offset < paging.count;
+
+    if (!hasNextPage && !hasMoreByCount) break;
+  }
+
+  return Array.from(byId.values()).sort((a, b) => {
+    const aActive = a.isAvailable && !a.isClosed ? 0 : 1;
+    const bActive = b.isAvailable && !b.isClosed ? 0 : 1;
+    if (aActive !== bActive) return aActive - bActive;
+    return a.courseName.localeCompare(b.courseName, "es", { sensitivity: "base" });
+  });
+}
+
 /**
  * HTTP client for Blackboard Ultra internal JSON APIs (T0, T1) and WebDAV streaming downloads (T2).
  */
@@ -47,11 +150,7 @@ export class BlackboardClient {
   }
 
   private apiHeaders(): Record<string, string> {
-    return {
-      Cookie: this.session.cookie,
-      Accept: "application/json",
-      ...(this.session.xsrfToken ? { "x-blackboard-xsrf": this.session.xsrfToken } : {}),
-    };
+    return buildApiHeaders(this.session);
   }
 
   /**

@@ -3,11 +3,25 @@
  * Keeps module dependencies strictly unidirectional for Node 26 native type stripping.
  */
 
-export interface SessionConfig {
+export interface AuthSession {
   baseUrl: string;
-  courseId: string;
   cookie: string;
   xsrfToken?: string;
+  xsrfSource?: "header" | "bbrouter";
+}
+
+export interface SessionConfig extends AuthSession {
+  courseId: string;
+}
+
+export interface EnrolledCourse {
+  internalId: string;
+  courseName: string;
+  academicCode?: string;
+  termName?: string;
+  isAvailable: boolean;
+  isClosed: boolean;
+  isOrganization: boolean;
 }
 
 export interface CourseMeta {
@@ -116,11 +130,12 @@ export interface ExportReport {
 }
 
 export interface CliOptions {
-  curlPath: string;
-  outDir: string;
+  curlPath?: string;
+  outDir?: string;
   courseId?: string;
   maxMb: number;
   timeoutMs: number;
   keepRepeatedImages: boolean;
+  interactive: boolean;
   help: boolean;
 }
