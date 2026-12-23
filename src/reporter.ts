@@ -69,6 +69,42 @@ export class AuditReporter {
     this.entries.push(sanitized);
   }
 
+  getDownloadedEntries(): Array<{ index: number; entry: Readonly<AuditEntry> }> {
+    const result: Array<{ index: number; entry: Readonly<AuditEntry> }> = [];
+    for (let i = 0; i < this.entries.length; i++) {
+      const entry = this.entries[i]!;
+      if (entry.category === "descargados") {
+        result.push({ index: i, entry });
+      }
+    }
+    return result;
+  }
+
+  consolidateDownloadedEntry(
+    index: number,
+    update: { kind: "relocate"; localPath: string } | { kind: "omit"; reason: string },
+  ): void {
+    const existing = this.entries[index];
+    if (!existing || existing.category !== "descargados") {
+      return;
+    }
+
+    if (update.kind === "relocate") {
+      this.entries[index] = {
+        ...existing,
+        localPath: update.localPath,
+      };
+      return;
+    }
+
+    const { localPath: _removedPath, bytes: _removedBytes, ...rest } = existing;
+    this.entries[index] = {
+      ...rest,
+      category: "omitidos",
+      reason: redactSecrets(update.reason, this.secrets),
+    };
+  }
+
   buildReport(finishedAt = new Date().toISOString()): ExportReport {
     const descargados: AuditEntry[] = [];
     const links_externos: AuditEntry[] = [];
@@ -141,6 +177,26 @@ export class AuditReporter {
     lines.push(`| Fallidos | ${report.totals.fallidos} |`);
     lines.push(`| Cobertura de clasificación | ${report.totals.coveragePercent}% |`);
     lines.push("");
+
+    const consolidatedPrefix = "repeated_image_consolidated:";
+    const consolidatedTargets = new Set<string>();
+    let consolidatedCount = 0;
+    for (const entry of report.omitidos) {
+      if (entry.reason?.startsWith(consolidatedPrefix)) {
+        consolidatedCount++;
+        consolidatedTargets.add(entry.reason.slice(consolidatedPrefix.length));
+      }
+    }
+    if (consolidatedCount > 0) {
+      const copiesLabel =
+        consolidatedCount === 1 ? "1 copia repetida removida" : `${consolidatedCount} copias repetidas removidas`;
+      const uniqueCount = consolidatedTargets.size;
+      const uniqueLabel = uniqueCount === 1 ? "1 única preservada" : `${uniqueCount} únicas preservadas`;
+      lines.push(
+        `> *Consolidación de imágenes: ${copiesLabel} (${uniqueLabel} en \`_repeated_images/\`).*`,
+      );
+      lines.push("");
+    }
 
     lines.push("## Descargados");
     lines.push("");

@@ -5,9 +5,12 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   classifyContentHandler,
+  deriveExternalLinkName,
+  extractBbFileInfo,
   extractExternalLinkUrl,
   extractRefsFromHtml,
   isBlackboardFile,
+  normalizeExternalUrl,
   parseContentDisposition,
   resolveDisplayTitle,
   ULTRA_DOCUMENT_BODY_TITLE,
@@ -124,12 +127,68 @@ describe("parser.ts — Real UPC fixtures & HTML/URL rules", () => {
     assert.equal(second.skippedDuplicates, 1);
   });
 
-  it("handles unknown contentHandler defensively via catch-all without throwing", () => {
-    assert.deepEqual(classifyContentHandler("resource/x-bb-file"), {
-      kind: "omit",
-      reason: "unsupported_handler:resource/x-bb-file",
-    });
+  it("classifies x-bb-file, x-bb-blti-link, x-bb-journallink, and unknown handlers defensively via catch-all", () => {
+    assert.deepEqual(classifyContentHandler("resource/x-bb-file"), { kind: "file" });
     assert.deepEqual(classifyContentHandler("resource/x-bb-folder"), { kind: "container" });
+    assert.deepEqual(classifyContentHandler("resource/x-bb-blti-link"), {
+      kind: "omit",
+      reason: "lti_tool_not_downloadable",
+    });
+    assert.deepEqual(classifyContentHandler("resource/x-bb-journallink"), {
+      kind: "omit",
+      reason: "interactive_tool_not_downloadable",
+    });
+    assert.deepEqual(classifyContentHandler("resource/x-bb-unknown-widget"), {
+      kind: "omit",
+      reason: "unsupported_handler:resource/x-bb-unknown-widget",
+    });
+  });
+
+  it("extracts permanentUrl and fileName from resource/x-bb-file nodes with viewerUrl fallback", () => {
+    const info = extractBbFileInfo({
+      id: "_75322637_1",
+      title: "Sílabo",
+      contentHandler: "resource/x-bb-file",
+      contentDetail: {
+        "resource/x-bb-file": {
+          fileAssociationMode: "EMBED",
+          file: {
+            viewerUrl: "/bbcswebdav/pid-75322637-dt-content-rid-1279194604_1/xid-1279194604_1?render=inline",
+            permanentUrl: "/bbcswebdav/pid-75322637-dt-content-rid-1279194604_1/xid-1279194604_1",
+            fileName: "1ASI0639-UG-202620-Taller de Desempeño Profesional.pdf",
+          },
+        },
+      },
+    });
+    assert.deepEqual(info, {
+      url: "/bbcswebdav/pid-75322637-dt-content-rid-1279194604_1/xid-1279194604_1",
+      fileName: "1ASI0639-UG-202620-Taller de Desempeño Profesional.pdf",
+      associationMode: "EMBED",
+    });
+
+    const viewerFallback = extractBbFileInfo({
+      id: "_2",
+      title: "Fallback",
+      contentHandler: "resource/x-bb-file",
+      contentDetail: {
+        "resource/x-bb-file": {
+          file: {
+            viewerUrl: "/bbcswebdav/pid-2/xid-2_1?render=inline",
+          },
+        },
+      },
+    });
+    assert.deepEqual(viewerFallback, { url: "/bbcswebdav/pid-2/xid-2_1?render=inline" });
+
+    assert.equal(
+      extractBbFileInfo({
+        id: "_3",
+        title: "Broken file",
+        contentHandler: "resource/x-bb-file",
+        contentDetail: {},
+      }),
+      null,
+    );
   });
 
   it("parses Content-Disposition preferring RFC 5987 filename* (with or without language tag) and stripping path traversal", () => {
@@ -146,5 +205,68 @@ describe("parser.ts — Real UPC fixtures & HTML/URL rules", () => {
       "evil.sh",
     );
     assert.equal(parseContentDisposition(undefined), null);
+  });
+
+  it("normalizes YouTube embed URLs to canonical watch URLs and leaves non-YouTube URLs untouched", () => {
+    assert.equal(
+      normalizeExternalUrl(
+        "https://www.youtube.com/embed/dfE9qeDIiRw?modestbranding=1&fs=1&rel=0&enablejsapi=1&playerapiid=ytEmbed123",
+      ),
+      "https://www.youtube.com/watch?v=dfE9qeDIiRw",
+    );
+    assert.equal(
+      normalizeExternalUrl("https://www.youtube-nocookie.com/embed/HiFRhNSIPq8?start=95&rel=0"),
+      "https://www.youtube.com/watch?v=HiFRhNSIPq8&t=95s",
+    );
+    assert.equal(
+      normalizeExternalUrl("https://www.youtube.com/watch?v=oIhn-l0y6dI&t=12s"),
+      "https://www.youtube.com/watch?v=oIhn-l0y6dI&t=12s",
+    );
+    assert.equal(
+      normalizeExternalUrl("https://www.aec.es/web/guest/centro-conocimiento/calidad"),
+      "https://www.aec.es/web/guest/centro-conocimiento/calidad",
+    );
+  });
+
+  it("derives readable shortcut names for untitled external URLs instead of generic parent titles", () => {
+    assert.equal(
+      deriveExternalLinkName("https://www.youtube.com/watch?v=HiFRhNSIPq8", "Recursos de aprendizaje"),
+      "youtube_HiFRhNSIPq8",
+    );
+    assert.equal(
+      deriveExternalLinkName("https://youtu.be/4GqdzjJW-Yk?si=abc", "Recursos de aprendizaje"),
+      "youtube_4GqdzjJW-Yk",
+    );
+    assert.equal(
+      deriveExternalLinkName("http://fcaenlinea1.unam.mx/anexos/1360/1360_U9_act6.pdf", "Recursos de aprendizaje"),
+      "fcaenlinea1.unam.mx_1360_U9_act6.pdf",
+    );
+    assert.equal(
+      deriveExternalLinkName(
+        "https://www.inei.gob.pe/biblioteca-virtual/boletines/demografia-empresarial-8237/1/",
+        "Recursos de aprendizaje",
+      ),
+      "inei.gob.pe_demografia-empresarial-8237",
+    );
+    assert.equal(
+      deriveExternalLinkName("https://www.aec.es/web/guest/centro-conocimiento/calidad", "Recursos de aprendizaje"),
+      "aec.es_calidad",
+    );
+    assert.equal(
+      deriveExternalLinkName("https://example.org/", "Recursos de aprendizaje"),
+      "example.org",
+    );
+  });
+
+  it("deduplicates YouTube embed and watch URLs pointing to the same video within extractRefsFromHtml", () => {
+    const html = `
+      <a href="https://www.youtube.com/embed/HiFRhNSIPq8?enablejsapi=1&playerapiid=ytEmbed1"></a>
+      <a href="https://www.youtube.com/watch?v=HiFRhNSIPq8">Video duplicado</a>
+    `;
+    const seen = new Set<string>();
+    const extracted = extractRefsFromHtml(html, BASE_URL, seen);
+    assert.equal(extracted.refs.length, 1);
+    assert.equal(extracted.refs[0]!.url, "https://www.youtube.com/watch?v=HiFRhNSIPq8");
+    assert.equal(extracted.skippedDuplicates, 1);
   });
 });

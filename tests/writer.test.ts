@@ -8,6 +8,7 @@ import {
   assertWithinRoot,
   createAttemptDir,
   formatIndex,
+  isImageFilename,
   resolveDownloadFilename,
   sanitizeSegment,
 } from "../src/writer.ts";
@@ -147,5 +148,37 @@ describe("writer.ts — sanitization, path safety, collisions, and atomic writes
 
     const files = await readdir(path.join(attempt, "01_Info"));
     assert.equal(files.some((f) => f.endsWith(".part")), false);
+  });
+
+  it("identifies image filenames, hashes files with SHA-256, moves files, and prunes empty parent dirs", async () => {
+    assert.equal(isImageFilename("CABECERA---SEMANA.png"), true);
+    assert.equal(isImageFilename("banner.JPG"), true);
+    assert.equal(isImageFilename("Sesion 01.pdf"), false);
+    assert.equal(isImageFilename("TA01.docx"), false);
+
+    const base = await mkdtemp(path.join(os.tmpdir(), "bb-writer-dedupe-"));
+    tempRoots.push(base);
+    const attempt = await createAttemptDir(base);
+    const writer = new AttemptWriter(attempt);
+
+    const p1 = await writer.createPartFilePath("01_S1/00_Banner");
+    await writeFile(p1, "SAME_IMAGE_BYTES");
+    const rel1 = await writer.commitPartFile(p1, "01_S1/00_Banner", "banner.png");
+
+    const p2 = await writer.createPartFilePath("02_S2/00_Banner");
+    await writeFile(p2, "SAME_IMAGE_BYTES");
+    const rel2 = await writer.commitPartFile(p2, "02_S2/00_Banner", "banner.png");
+
+    const h1 = await writer.hashFileSha256(rel1);
+    const h2 = await writer.hashFileSha256(rel2);
+    assert.equal(h1, h2);
+    assert.equal(h1.length, 64);
+
+    const moved = await writer.moveFile(rel1, "_repeated_images", "banner.png");
+    assert.equal(moved, "_repeated_images/banner.png");
+    await writer.removeFileAndPruneEmptyDirs(rel2);
+
+    const rootEntries = await readdir(attempt);
+    assert.deepEqual(rootEntries.sort(), ["_repeated_images"]);
   });
 });

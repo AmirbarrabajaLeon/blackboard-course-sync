@@ -4,27 +4,41 @@ import { parseArgs } from "node:util";
 import { AuthError, BlackboardClient } from "./client.ts";
 import {
   classifyContentHandler,
+  deriveExternalLinkName,
+  extractBbFileInfo,
   extractExternalLinkUrl,
   extractRefsFromHtml,
   isBlackboardFile,
+  normalizeExternalUrl,
   normalizeHttpUrl,
   resolveDisplayTitle,
 } from "./parser.ts";
 import { AuditReporter } from "./reporter.ts";
 import { loadCurlInput, parseCurlSession, redactSecrets } from "./session.ts";
 import type { AuditEntry, BbContentNode, CliOptions, CourseMeta, SessionConfig } from "./types.ts";
-import { AttemptWriter, createAttemptDir, formatIndex, sanitizeSegment } from "./writer.ts";
+import {
+  AttemptWriter,
+  createAttemptDir,
+  formatIndex,
+  isImageFilename,
+  sanitizeSegment,
+} from "./writer.ts";
+
+export const DEFAULT_DEDUPE_IMAGE_MAX_BYTES = 512 * 1024;
+export const DEFAULT_DEDUPE_IMAGE_MIN_COUNT = 3;
+export const REPEATED_IMAGES_DIR = "_repeated_images";
 
 const USAGE_TEXT = `Uso:
   node src/cli.ts --curl <archivo | -> --out <directorio> [opciones]
 
 Opciones:
-  --curl <ruta | ->     Ruta al archivo con Copy as cURL, o '-' para leer por stdin
-  --out <dir>           Directorio padre donde se creará attempt_YYYYMMDD_HHmmss/
-  --course-id <id>      ID interno del curso (_XXXXX_1), solo si no figura en la URL
-  --max-mb <número>     Límite máximo por archivo descargado en MB (default: 200)
-  --timeout-ms <ms>     Timeout por petición HTTP en milisegundos (default: 30000)
-  -h, --help            Muestra esta ayuda
+  --curl <ruta | ->         Ruta al archivo con Copy as cURL, o '-' para leer por stdin
+  --out <dir>               Directorio padre donde se creará attempt_YYYYMMDD_HHmmss/
+  --course-id <id>          ID interno del curso (_XXXXX_1), solo si no figura en la URL
+  --max-mb <número>         Límite máximo por archivo descargado en MB (default: 200)
+  --timeout-ms <ms>         Timeout por petición HTTP en milisegundos (default: 30000)
+  --keep-repeated-images    Conserva copias repetidas de imágenes en cada carpeta (desactiva consolidación SHA-256)
+  -h, --help                Muestra esta ayuda
 `;
 
 /**
@@ -39,6 +53,7 @@ export function parseCliArgs(argv: string[]): CliOptions {
       "course-id": { type: "string" },
       "max-mb": { type: "string", default: "200" },
       "timeout-ms": { type: "string", default: "30000" },
+      "keep-repeated-images": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
     strict: true,
@@ -47,6 +62,7 @@ export function parseCliArgs(argv: string[]): CliOptions {
 
   const maxMb = Number(values["max-mb"]);
   const timeoutMs = Number(values["timeout-ms"]);
+  const keepRepeatedImages = Boolean(values["keep-repeated-images"]);
 
   if (!Number.isFinite(maxMb) || maxMb <= 0) {
     throw new Error(`El parámetro --max-mb debe ser un número positivo (recibido: ${values["max-mb"]}).`);
@@ -64,6 +80,7 @@ export function parseCliArgs(argv: string[]): CliOptions {
       ...(values["course-id"] !== undefined ? { courseId: values["course-id"] } : {}),
       maxMb,
       timeoutMs,
+      keepRepeatedImages,
       help: true,
     };
   }
@@ -78,8 +95,60 @@ export function parseCliArgs(argv: string[]): CliOptions {
     ...(values["course-id"] !== undefined ? { courseId: values["course-id"] } : {}),
     maxMb,
     timeoutMs,
+    keepRepeatedImages,
     help: false,
   };
+}
+
+/**
+ * Consolidate byte-identical small images repeated across the course into _repeated_images/,
+ * preserving 1 copy so zero visual content is lost while eliminating decorative banner clutter.
+ * Never touches non-image documents (PDF, DOCX, XLSX, etc.).
+ */
+async function consolidateRepeatedImages(opts: {
+  writer: AttemptWriter;
+  reporter: AuditReporter;
+  minCount: number;
+  maxBytes: number;
+  onProgress?: (line: string) => void;
+}): Promise<void> {
+  const { writer, reporter, minCount, maxBytes, onProgress } = opts;
+  const groups = new Map<string, Array<{ index: number; localPath: string }>>();
+
+  for (const { index, entry } of reporter.getDownloadedEntries()) {
+    if (!entry.localPath || entry.bytes === undefined) continue;
+    if (entry.bytes > maxBytes || !isImageFilename(entry.localPath)) continue;
+
+    const hash = await writer.hashFileSha256(entry.localPath);
+    const list = groups.get(hash) ?? [];
+    list.push({ index, localPath: entry.localPath });
+    groups.set(hash, list);
+  }
+
+  for (const group of groups.values()) {
+    if (group.length < minCount) continue;
+
+    const first = group[0]!;
+    const preservedPath = await writer.moveFile(
+      first.localPath,
+      REPEATED_IMAGES_DIR,
+      path.posix.basename(first.localPath),
+    );
+    reporter.consolidateDownloadedEntry(first.index, {
+      kind: "relocate",
+      localPath: preservedPath,
+    });
+
+    for (const dup of group.slice(1)) {
+      await writer.removeFileAndPruneEmptyDirs(dup.localPath);
+      reporter.consolidateDownloadedEntry(dup.index, {
+        kind: "omit",
+        reason: `repeated_image_consolidated:${preservedPath}`,
+      });
+    }
+
+    onProgress?.(`[dedupe-img] ${preservedPath} (${group.length} copias -> 1)`);
+  }
 }
 
 /**
@@ -91,9 +160,22 @@ export async function runCrawl(deps: {
   writer: AttemptWriter;
   reporter: AuditReporter;
   courseMeta: CourseMeta;
+  dedupeImages?: boolean;
+  dedupeImageMinCount?: number;
+  dedupeImageMaxBytes?: number;
   onProgress?: (line: string) => void;
 }): Promise<{ authFailed: boolean }> {
-  const { session, client, writer, reporter, courseMeta, onProgress } = deps;
+  const {
+    session,
+    client,
+    writer,
+    reporter,
+    courseMeta,
+    dedupeImages = true,
+    dedupeImageMinCount = DEFAULT_DEDUPE_IMAGE_MIN_COUNT,
+    dedupeImageMaxBytes = DEFAULT_DEDUPE_IMAGE_MAX_BYTES,
+    onProgress,
+  } = deps;
   const visitedContainers = new Set<string>();
 
   async function handleUrlResource(
@@ -257,8 +339,10 @@ export async function runCrawl(deps: {
           }
 
           for (const ref of extracted.refs) {
-            const displayTitle = ref.filenameHint || ref.linkLabel || parentTitle;
-            const shortcutName = ref.linkLabel || ref.filenameHint || parentTitle;
+            const isBb = isBlackboardFile(ref.url, session.baseUrl);
+            const fallbackName = isBb ? parentTitle : deriveExternalLinkName(ref.url, parentTitle);
+            const displayTitle = ref.filenameHint || ref.linkLabel || fallbackName;
+            const shortcutName = ref.linkLabel || ref.filenameHint || fallbackName;
             await handleUrlResource(ref.url, currentRelDir, currentCoursePath || parentTitle, {
               bbFileHint: ref.filenameHint,
               shortcutName,
@@ -267,6 +351,61 @@ export async function runCrawl(deps: {
               meta: { ...ref.meta, visibility: node.visibility },
             });
           }
+          break;
+        }
+
+        case "file": {
+          const fileInfo = extractBbFileInfo(node);
+          if (!fileInfo) {
+            reporter.add({
+              category: "fallidos",
+              title: nodeTitle,
+              coursePath: nodeCoursePath,
+              contentHandler: node.contentHandler,
+              meta: { visibility: node.visibility },
+              reason: "missing_bbfile_url",
+            });
+            break;
+          }
+
+          const normalizedHttp = normalizeHttpUrl(fileInfo.url, session.baseUrl);
+          if (!normalizedHttp) {
+            reporter.add({
+              category: "omitidos",
+              title: fileInfo.fileName || nodeTitle,
+              coursePath: nodeCoursePath,
+              contentHandler: node.contentHandler,
+              meta: { visibility: node.visibility },
+              reason: "non_http_url",
+            });
+            break;
+          }
+
+          if (seenUrls.has(normalizedHttp)) {
+            reporter.add({
+              category: "omitidos",
+              title: fileInfo.fileName || nodeTitle,
+              coursePath: nodeCoursePath,
+              sourceUrl: normalizedHttp,
+              contentHandler: node.contentHandler,
+              meta: { visibility: node.visibility },
+              reason: "duplicate_url_in_container",
+            });
+            break;
+          }
+          seenUrls.add(normalizedHttp);
+
+          const displayTitle = fileInfo.fileName || nodeTitle;
+          const bbType = fileInfo.associationMode
+            ? fileInfo.associationMode.toLowerCase()
+            : "file";
+          await handleUrlResource(normalizedHttp, currentRelDir, nodeCoursePath, {
+            bbFileHint: fileInfo.fileName,
+            shortcutName: `${formatIndex(node.position)}_${displayTitle}`,
+            displayTitle,
+            contentHandler: node.contentHandler,
+            meta: { bbType, visibility: node.visibility },
+          });
           break;
         }
 
@@ -284,8 +423,8 @@ export async function runCrawl(deps: {
             break;
           }
 
-          const normalized = normalizeHttpUrl(rawUrl, session.baseUrl);
-          if (!normalized) {
+          const normalizedHttp = normalizeHttpUrl(rawUrl, session.baseUrl);
+          if (!normalizedHttp) {
             reporter.add({
               category: "omitidos",
               title: nodeTitle,
@@ -297,7 +436,11 @@ export async function runCrawl(deps: {
             break;
           }
 
-          await handleUrlResource(normalized, currentRelDir, nodeCoursePath, {
+          const finalUrl = isBlackboardFile(normalizedHttp, session.baseUrl)
+            ? normalizedHttp
+            : normalizeExternalUrl(normalizedHttp);
+
+          await handleUrlResource(finalUrl, currentRelDir, nodeCoursePath, {
             shortcutName: `${formatIndex(node.position)}_${nodeTitle}`,
             displayTitle: nodeTitle,
             contentHandler: node.contentHandler,
@@ -323,6 +466,15 @@ export async function runCrawl(deps: {
 
   try {
     await crawlContainer("ROOT", "", "", courseMeta.courseName);
+    if (dedupeImages) {
+      await consolidateRepeatedImages({
+        writer,
+        reporter,
+        minCount: dedupeImageMinCount,
+        maxBytes: dedupeImageMaxBytes,
+        onProgress,
+      });
+    }
     return { authFailed: false };
   } catch (err) {
     if (err instanceof AuthError) {
@@ -385,6 +537,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     writer,
     reporter,
     courseMeta,
+    dedupeImages: !opts.keepRepeatedImages,
     onProgress: (line) =>
       console.log(redactSecrets(line, { cookie: session.cookie, xsrfToken: session.xsrfToken })),
   });

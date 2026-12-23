@@ -66,6 +66,7 @@ export interface HtmlExtractionResult {
 export type HandlerAction =
   | { kind: "container" }
   | { kind: "document" }
+  | { kind: "file" }
   | { kind: "externallink" }
   | { kind: "omit"; reason: string };
 
@@ -120,5 +121,6 @@ export interface CliOptions {
   courseId?: string;
   maxMb: number;
   timeoutMs: number;
+  keepRepeatedImages: boolean;
   help: boolean;
 }
