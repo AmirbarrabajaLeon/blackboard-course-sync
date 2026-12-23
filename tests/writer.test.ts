@@ -8,6 +8,7 @@ import {
   assertWithinRoot,
   createAttemptDir,
   createCourseAttemptDir,
+  expandUserPath,
   formatIndex,
   isImageFilename,
   resolveDownloadFilename,
@@ -197,5 +198,17 @@ describe("writer.ts — sanitization, path safety, collisions, and atomic writes
     const traversal = await createCourseAttemptDir(base, "..", ts);
     assert.equal(path.basename(path.dirname(traversal)), "course");
     assert.equal(path.dirname(path.dirname(traversal)), path.resolve(base));
+  });
+
+  it("expands leading ~ and strips outer quotes in expandUserPath without altering absolute or relative paths", () => {
+    const fakeHome = "/home/tester";
+    assert.equal(expandUserPath("~", fakeHome), "/home/tester");
+    assert.equal(expandUserPath("~/Desktop/cursos", fakeHome), path.join(fakeHome, "Desktop/cursos"));
+    assert.equal(expandUserPath("~\\Desktop\\cursos", fakeHome), path.join(fakeHome, "Desktop\\cursos"));
+    assert.equal(expandUserPath(`"~/Cursos 2026"`, fakeHome), path.join(fakeHome, "Cursos 2026"));
+    assert.equal(expandUserPath(`'D:\\Mis Cursos\\UPC'`, fakeHome), "D:\\Mis Cursos\\UPC");
+    assert.equal(expandUserPath(`"D:\\Mis Cursos\\UPC"`, fakeHome), "D:\\Mis Cursos\\UPC");
+    assert.equal(expandUserPath("/mnt/datos/cursos", fakeHome), "/mnt/datos/cursos");
+    assert.equal(expandUserPath("./local-out", fakeHome), "./local-out");
   });
 });

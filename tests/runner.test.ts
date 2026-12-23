@@ -7,6 +7,7 @@ import path from "node:path";
 import { after, describe, it } from "node:test";
 import { parseCliArgs, resolveExecutionMode } from "../src/cli.ts";
 import { exportSingleCourse } from "../src/runner.ts";
+import { getClipboardCandidates } from "../src/tui.ts";
 
 function listenServer(
   handler: http.RequestListener,
@@ -142,5 +143,20 @@ describe("runner.ts & cli.ts — exportSingleCourse and execution mode resolutio
     const fullFlags = parseCliArgs(["--curl", "/tmp/bb.curl", "--out", "/tmp/out"]);
     assert.equal(resolveExecutionMode(fullFlags, true), "single");
     assert.equal(resolveExecutionMode(fullFlags, false), "single");
+  });
+
+  it("selects platform-appropriate clipboard utilities for win32, darwin, and linux", () => {
+    assert.deepEqual(
+      getClipboardCandidates("win32").map((c) => c.cmd),
+      ["pwsh.exe", "powershell.exe"],
+    );
+    assert.deepEqual(
+      getClipboardCandidates("darwin").map((c) => c.cmd),
+      ["pbpaste"],
+    );
+    assert.deepEqual(
+      getClipboardCandidates("linux").map((c) => c.cmd),
+      ["wl-paste", "xclip", "xsel"],
+    );
   });
 });
