@@ -41,7 +41,7 @@ Node 26 executes `.ts` files directly via native type stripping — no build ste
 
 ### Interactive Multi-Course TUI (Recommended)
 
-1. Open any authenticated tab of Blackboard Learn Ultra, open **DevTools → Network**, right-click any request to `aulavirtual.upc.edu.pe` and choose **Copy as cURL (bash)** *(on Windows DevTools, pick **Copy as cURL (bash)** rather than `(cmd)`)*.
+1. Open any authenticated tab of Blackboard Learn Ultra, open **DevTools → Network**, right-click any request to `aulavirtual.upc.edu.pe` and choose **Copy as cURL (bash / POSIX)** *(on Windows DevTools, pick **bash** in Chrome/Edge or **POSIX** in Firefox rather than `cmd`/`Windows`)*.
 2. Run:
 
 ```bash
