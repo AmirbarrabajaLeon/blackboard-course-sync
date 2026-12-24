@@ -37,6 +37,41 @@ describe("client.ts — T0, paginated T1, and streaming T2 via local HTTP mocks"
     for (const d of tempRoots) await rm(d, { recursive: true, force: true });
   });
 
+  it("reports streamed bytes and completion without requiring a network connection", async (t) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "bb-progress-"));
+    tempRoots.push(root);
+    const writer = new AttemptWriter(root);
+    const client = new BlackboardClient({
+      session: { baseUrl: "https://example.test", courseId: "_1_1", cookie: "test" },
+      maxBytes: 1024,
+      timeoutMs: 2000,
+    });
+    const headers = new Headers({ "content-length": "6" });
+    t.mock.method(globalThis, "fetch", async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(Buffer.from("abc"));
+        controller.enqueue(Buffer.from("def"));
+        controller.close();
+      },
+    }), { headers }));
+
+    for (const mode of ["known", "compressed", "unknown"]) {
+      if (mode === "compressed") headers.set("content-encoding", "gzip");
+      if (mode === "unknown") {
+        headers.delete("content-length");
+        headers.delete("content-encoding");
+      }
+      const events: Array<[number, number | undefined]> = [];
+      const result = await client.downloadToTempAndCommit("/bbcswebdav/a.pdf", writer, mode, {
+        fallbackTitle: "a.pdf",
+        onTransfer: (_name, bytes, total) => events.push([bytes, total]),
+      });
+      assert.equal(result.category, "descargados");
+      assert.deepEqual(events[0], [3, mode === "known" ? 6 : undefined]);
+      assert.deepEqual(events.at(-1), [6, 6]);
+    }
+  });
+
   it("executes T0 metadata fetch, T1 multi-page pagination, and 401/403 AuthError detection", async () => {
     const courseJson = await readFile(path.join(__dirname, "fixtures/01_course.json"), "utf8");
     const seenApiRequests: Array<{ url: string; cookie?: string; xsrf?: string }> = [];

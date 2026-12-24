@@ -6,6 +6,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import * as p from "@clack/prompts";
 import { AuthError, listEnrolledCourses } from "./client.ts";
+import { CourseProgress } from "./progress.ts";
 import { exportSingleCourse } from "./runner.ts";
 import { loadCurlInput, parseCurlAuth, redactSecrets } from "./session.ts";
 import type { AuthSession, CliOptions, EnrolledCourse } from "./types.ts";
@@ -278,7 +279,10 @@ export async function runInteractiveTui(initialOpts: CliOptions): Promise<number
     let failed = 0;
     let deduped = 0;
 
-    s.start(`${prefix} ${course.courseName} — iniciando...`);
+    const files = new CourseProgress();
+    let title = `${prefix} ${course.courseName} — iniciando...`;
+    const finish = (summary: string) => s.stop(files.render(summary, true));
+    s.start(title);
 
     try {
       const result = await exportSingleCourse({
@@ -295,6 +299,10 @@ export async function runInteractiveTui(initialOpts: CliOptions): Promise<number
           courseName: course.courseName,
           ...(course.academicCode !== undefined ? { academicCode: course.academicCode } : {}),
         },
+        onFileProgress: (file) => {
+          files.update(file);
+          s.message(files.render(title));
+        },
         onProgress: (line) => {
           if (line.startsWith("[descargado]")) downloaded++;
           else if (line.startsWith("[link]")) links++;
@@ -304,7 +312,8 @@ export async function runInteractiveTui(initialOpts: CliOptions): Promise<number
           const parts = [`${downloaded} archivos`, `${links} links`];
           if (failed > 0) parts.push(`${failed} fallidos`);
           if (deduped > 0) parts.push(`${deduped} imgs consolidadas`);
-          s.message(`${prefix} ${course.courseName} — ${parts.join(" · ")}...`);
+          title = `${prefix} ${course.courseName} — ${parts.join(" · ")}...`;
+          s.message(files.render(title));
         },
       });
 
@@ -315,7 +324,7 @@ export async function runInteractiveTui(initialOpts: CliOptions): Promise<number
       if (result.authFailed) {
         hadFatalError = true;
         hadAuthAbort = true;
-        s.stop(`✖ ${prefix} ${course.courseName} — sesión expirada (HTTP 401/403)`);
+        finish(`✖ ${prefix} ${course.courseName} — sesión expirada (HTTP 401/403)`);
         summaryLines.push(
           `✖ ${course.courseName}: abortado por autenticación (reporte parcial: ${reportFile})`,
         );
@@ -325,7 +334,7 @@ export async function runInteractiveTui(initialOpts: CliOptions): Promise<number
         break;
       }
 
-      s.stop(
+      finish(
         `✔ ${prefix} ${course.courseName} — ${t.descargados} archivos · ${t.links_externos} links · ${t.omitidos} omitidos · ${t.fallidos} fallidos (${elapsed})`,
       );
       summaryLines.push(
@@ -334,7 +343,7 @@ export async function runInteractiveTui(initialOpts: CliOptions): Promise<number
     } catch (err) {
       hadFatalError = true;
       const msg = redactSecrets(err instanceof Error ? err.message : String(err), auth);
-      s.stop(`✖ ${prefix} ${course.courseName} — error: ${msg}`);
+      finish(`✖ ${prefix} ${course.courseName} — error: ${msg}`);
       summaryLines.push(`✖ ${course.courseName}: error inesperado (${msg})`);
     }
   }

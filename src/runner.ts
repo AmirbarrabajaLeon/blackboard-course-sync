@@ -1,3 +1,4 @@
+import type { FileProgress } from "./progress.ts";
 import path from "node:path";
 import { AuthError, BlackboardClient } from "./client.ts";
 import {
@@ -32,6 +33,7 @@ export const DEFAULT_DEDUPE_IMAGE_MIN_COUNT = 3;
 export const REPEATED_IMAGES_DIR = "_repeated_images";
 
 export interface ExportSingleCourseOptions {
+  onFileProgress?: (file: FileProgress | null) => void;
   session: SessionConfig;
   outDir: string;
   maxMb: number;
@@ -111,6 +113,7 @@ export async function runCrawl(deps: {
   writer: AttemptWriter;
   reporter: AuditReporter;
   courseMeta: CourseMeta;
+  onFileProgress?: ExportSingleCourseOptions["onFileProgress"];
   dedupeImages?: boolean;
   dedupeImageMinCount?: number;
   dedupeImageMaxBytes?: number;
@@ -145,7 +148,11 @@ export async function runCrawl(deps: {
       const result = await client.downloadToTempAndCommit(rawUrl, writer, targetRelDir, {
         bbFileHint: opts.bbFileHint,
         fallbackTitle: opts.displayTitle,
+        onTransfer: deps.onFileProgress
+          ? (name, bytes, total) => deps.onFileProgress?.({ name, bytes, total })
+          : undefined,
       });
+      deps.onFileProgress?.(null);
 
       if (result.category === "descargados") {
         onProgress?.(`[descargado] ${result.localPath}`);
@@ -467,6 +474,7 @@ export async function exportSingleCourse(
     reporter,
     courseMeta,
     dedupeImages: !opts.keepRepeatedImages,
+    onFileProgress: opts.onFileProgress,
     onProgress: opts.onProgress,
   });
 

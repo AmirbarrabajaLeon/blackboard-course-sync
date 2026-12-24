@@ -17,6 +17,8 @@ Downloads all accessible hosted course materials (`/bbcswebdav/...`) into isolat
 
 </details>
 
+During downloads, the interactive wizard and terminal CLI show a per-file progress bar when the size is known. For compressed responses or missing lengths, only the received byte count is shown during transfer. The wizard keeps the course counters above the three most recent files and lists all completed bars when the course finishes. Redirected CLI output stays unchanged.
+
 ## Requirements
 
 - [mise](https://mise.jdx.dev/) (pins `node 26.15.1` LTS and `pnpm 12.30.1` via `mise.toml`), or Node.js `>= 26.0.0` + `pnpm`
