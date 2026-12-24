@@ -267,7 +267,11 @@ export class BlackboardClient {
     rawUrl: string,
     writer: AttemptWriter,
     targetRelDir: string,
-    opts: { bbFileHint?: string; fallbackTitle: string },
+    opts: {
+      bbFileHint?: string;
+      fallbackTitle: string;
+      onTransfer?: (name: string, bytes: number, total?: number) => void;
+    },
   ): Promise<DownloadResult> {
     const abortController = new AbortController();
     const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
@@ -305,6 +309,21 @@ export class BlackboardClient {
         }
       }
 
+      const finalFilename = resolveDownloadFilename({
+        contentDisposition: res.headers.get("content-disposition"),
+        bbFileHint: opts.bbFileHint,
+        finalUrl: res.url,
+        sourceUrl: downloadUrl,
+        fallbackTitle: opts.fallbackTitle,
+        contentType: res.headers.get("content-type"),
+      });
+
+      // Fetch decodes compressed bodies, so their wire length is not comparable.
+      const length = Number(contentLengthHeader);
+      const expected = !res.headers.has("content-encoding") && Number.isSafeInteger(length) && length > 0
+        ? length
+        : undefined;
+      let lastUpdate = -Infinity;
       partPath = await writer.createPartFilePath(targetRelDir);
       let totalBytes = 0;
 
@@ -317,6 +336,13 @@ export class BlackboardClient {
             return;
           }
           totalBytes += chunk.length;
+          if (opts.onTransfer && totalBytes !== expected) {
+            const now = performance.now();
+            if (now - lastUpdate >= 100) {
+              opts.onTransfer(finalFilename, totalBytes, expected);
+              lastUpdate = now;
+            }
+          }
           callback(null, chunk);
         },
       });
@@ -330,17 +356,9 @@ export class BlackboardClient {
         return { category: "fallidos", reason: "empty_file_0_bytes" };
       }
 
-      const finalFilename = resolveDownloadFilename({
-        contentDisposition: res.headers.get("content-disposition"),
-        bbFileHint: opts.bbFileHint,
-        finalUrl: res.url,
-        sourceUrl: downloadUrl,
-        fallbackTitle: opts.fallbackTitle,
-        contentType: res.headers.get("content-type"),
-      });
-
       const localPath = await writer.commitPartFile(partPath, targetRelDir, finalFilename);
       partPath = null;
+      opts.onTransfer?.(finalFilename, totalBytes, totalBytes);
 
       return {
         category: "descargados",

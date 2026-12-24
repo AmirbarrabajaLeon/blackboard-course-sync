@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { formatProgress } from "./progress.ts";
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -170,6 +171,16 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     maxMb: opts.maxMb,
     timeoutMs: opts.timeoutMs,
     keepRepeatedImages: opts.keepRepeatedImages,
+    onFileProgress: process.stdout.isTTY && process.stderr.isTTY
+      ? (file) => {
+          process.stderr.cursorTo(0);
+          process.stderr.clearLine(0);
+          if (file) {
+            const line = formatProgress(file.name, file.bytes, file.total);
+            process.stderr.write(line.slice(0, Math.max(0, process.stderr.columns - 1)));
+          }
+        }
+      : undefined,
     onProgress: (line) =>
       console.log(redactSecrets(line, { cookie: session.cookie, xsrfToken: session.xsrfToken })),
   });
